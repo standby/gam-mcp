@@ -7,10 +7,12 @@ import { cellText } from '../values.js';
 import { READS_GAM, type ToolDefinition, type ToolContext } from '../report-tool-builder.js';
 import type { ReportQuery } from '../gam-client.js';
 
-// Floor-pricing verdict per ad unit. GAM's REST reporting API exposes no
-// floor / Unified-Pricing-Rule value, so these are INFERRED from the
-// relationship between AdX match rate and eCPM relative to the network — not
-// a readout of the configured floor.
+// Floor-pricing verdict per ad unit, INFERRED from the relationship between
+// AdX match rate and eCPM relative to the network — not a readout of the
+// configured floor. The configured floors are pricing rules: read them with
+// describe_pricing_rules, and their delivery with pricing_rule_performance.
+// Matching an ad unit to its rules here would mean reimplementing GAM's
+// targeting precedence, so this tool deliberately does not.
 type Verdict =
   | 'floor_likely_high'  // low match + high eCPM: sacrificing fills for price
   | 'floor_likely_low'   // high match + low eCPM: sacrificing price for fills
@@ -25,17 +27,17 @@ const FLOOR_METHOD_HIGH =
   "(AD_EXCHANGE_TOTAL_REQUESTS * (1 - AD_EXCHANGE_MATCH_RATE) / 1000) * the network median eCPM -- the unmatched " +
   "requests' fills, valued conservatively at the median rather than this ad unit's own above-median eCPM. Verdict " +
   'rule: AD_EXCHANGE_MATCH_RATE below the network median with AD_EXCHANGE_AVERAGE_ECPM at/above it. Floors are ' +
-  "inferred from match-rate x eCPM, not read from GAM's Unified Pricing Rules.";
+  "inferred from match-rate x eCPM; read the configured floors with describe_pricing_rules.";
 const FLOOR_METHOD_LOW =
   'est_opportunity is an upper-bound estimate in publisher currency for floor_likely_low: ' +
   '(AD_EXCHANGE_IMPRESSIONS / 1000) * max(0, network median eCPM - AD_EXCHANGE_AVERAGE_ECPM) -- lifting eCPM to ' +
   'the median on current impressions, ignoring the fill that would be lost by raising the floor. Verdict rule: ' +
   'AD_EXCHANGE_MATCH_RATE at/above the network median with AD_EXCHANGE_AVERAGE_ECPM below it. Floors are inferred ' +
-  "from match-rate x eCPM, not read from GAM's Unified Pricing Rules.";
+  "from match-rate x eCPM; read the configured floors with describe_pricing_rules.";
 const FLOOR_METHOD_NEUTRAL =
   'est_opportunity is 0: AD_EXCHANGE_MATCH_RATE and AD_EXCHANGE_AVERAGE_ECPM are on the same side of the network ' +
   'median (weak_demand: both below; balanced: both at/above), so this is not read as a floor-pricing mispricing. ' +
-  "Floors are inferred from match-rate x eCPM, not read from GAM's Unified Pricing Rules.";
+  "Floors are inferred from match-rate x eCPM; read the configured floors with describe_pricing_rules.";
 const FLOOR_METHOD_MISSING =
   'est_opportunity cannot be computed: a floor-pricing verdict needs both AD_EXCHANGE_MATCH_RATE and ' +
   'AD_EXCHANGE_AVERAGE_ECPM, and GAM did not report at least one of them for this ad unit.';
@@ -68,8 +70,8 @@ export const diagnoseFloorPricingTool: ToolDefinition<typeof inputSchema> = {
     'null (AdX match rate or eCPM was not reported for this ad unit — no verdict is guessed). ' +
     'Each row carries derived.value (est_opportunity, publisher currency, UPPER-BOUND estimate), derived.method naming ' +
     'which formula was used, derived.inputs, and the raw signals so the verdict is auditable. ' +
-    'IMPORTANT: GAM\'s REST reporting API does not expose the actual floor / Unified Pricing Rule value, so this is INFERRED, not a floor readout — ' +
-    'confirm against your UPRs in the GAM UI before acting. Scope with ad_unit_query / ad_unit_ids; without either it analyzes network-wide top inventory.',
+    'IMPORTANT: this is INFERRED per ad unit, not a floor readout — check the configured floors with describe_pricing_rules ' +
+    '(and how each pricing rule delivered with pricing_rule_performance) before acting. Scope with ad_unit_query / ad_unit_ids; without either it analyzes network-wide top inventory.',
   input: inputSchema,
   annotations: READS_GAM,
   async handler(input, ctx: ToolContext) {
@@ -219,7 +221,7 @@ export const diagnoseFloorPricingTool: ToolDefinition<typeof inputSchema> = {
         `Floor-pricing diagnosis (${range.start}..${range.end}): ${qualifying.length} ad units examined ` +
         `(min_requests=${input.min_requests}; network median match=${pct(medMatch)}%, median eCPM=${medEcpm.toFixed(2)}), ` +
         `top ${top.length} by estimated opportunity. est_opportunity is an upper-bound estimate in publisher currency — ` +
-        `floors are inferred from match-rate × eCPM, not read from UPRs.`;
+        `floors are inferred from match-rate × eCPM; see describe_pricing_rules for configured floors.`;
       return derivedEnvelope(ctx, {
         summary,
         inputs: [result.input],

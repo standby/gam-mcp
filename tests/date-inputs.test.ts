@@ -44,7 +44,7 @@ describe('every range-taking tool checks its dates (spec §3.2, I5)', () => {
       'compare_periods.base_range', 'sell_through.date_range', 'run_saved_query.date_range',
       'pacing_status.date_range',
     ]));
-    expect(CASES.length).toBe(20);
+    expect(CASES.length).toBe(21);
   });
 
   describe.each(CASES)('$name', ({ name, tool, field }) => {

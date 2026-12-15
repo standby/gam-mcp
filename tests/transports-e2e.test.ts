@@ -83,7 +83,7 @@ async function exercise(client: Client, mode: 'stdio' | 'http'): Promise<void> {
     if (mode === 'stdio') expect(names).toContain(name);
     else expect(names).not.toContain(name);
   }
-  expect(names).toHaveLength(mode === 'stdio' ? 33 : 29);
+  expect(names).toHaveLength(mode === 'stdio' ? 35 : 31);
 
   // Resources go over the same transport and were only ever read in memory.
   const resources = (await client.listResources()).resources.map((r) => r.uri);

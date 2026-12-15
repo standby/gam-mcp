@@ -240,6 +240,35 @@ export function createRestGamClient(opts: {
       return await res.json() as Record<string, unknown>;
     },
 
+    async listResources(collection: string, q: { filter?: string; limit: number; pageToken?: string }) {
+      const { filter, limit } = q;
+      const items: Record<string, unknown>[] = [];
+      let totalSize: number | undefined;
+      let pageToken = q.pageToken;
+      // One pageSize for the whole walk: GAM asks every parameter but the
+      // token to match the call that issued it. A page is fetched only when
+      // all of it fits under `limit`, so nothing is trimmed and the last token
+      // continues right after the last item returned. ponytail: a short page
+      // from GAM can end the walk below `limit`; the token still continues it.
+      const pageSize = Math.min(limit, 200);
+      do {
+        const params = new URLSearchParams({ pageSize: String(pageSize) });
+        if (filter) params.set('filter', filter);
+        if (pageToken) params.set('pageToken', pageToken);
+        const res = await fetchImpl(`${networkPath}/${collection}?${params}`);
+        if (!res.ok) throw await httpError(`listResources(${collection})`, res);
+        const body = await res.json() as Record<string, unknown>;
+        items.push(...((body[collection] as Record<string, unknown>[] | undefined) ?? []));
+        if (body.totalSize !== undefined) totalSize = Number(body.totalSize);
+        pageToken = (body.nextPageToken as string | undefined) || undefined;
+      } while (pageToken && items.length + pageSize <= limit);
+      return {
+        items,
+        ...(totalSize !== undefined && { totalSize }),
+        ...(pageToken && { nextPageToken: pageToken }),
+      };
+    },
+
     async getNetwork() {
       const res = await fetchImpl(networkPath);
       if (!res.ok) throw await httpError('getNetwork', res);

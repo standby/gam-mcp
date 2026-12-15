@@ -42,6 +42,10 @@ export function instrumentGamClient(client: GAMClient, counters: UsageCounters):
       counters.get_resource_calls += 1;
       return client.getResource(path);
     },
+    async listResources(collection, q) {
+      counters.list_entities_calls += 1;
+      return client.listResources(collection, q);
+    },
     // The startup identity check, not a per-call cost, so it is not counted.
     async getNetwork() {
       return client.getNetwork();

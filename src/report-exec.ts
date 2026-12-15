@@ -248,7 +248,7 @@ function obtainResult(
   };
 }
 
-function toGamError(e: unknown, extra: Record<string, unknown> = {}): GamErrorEnvelope {
+export function toGamError(e: unknown, extra: Record<string, unknown> = {}): GamErrorEnvelope {
   if (e instanceof ResultUnavailableError) return gamError('REPORT_RESULT_EXPIRED', { result: e.result, ...extra });
   if (e instanceof CredentialError) return gamError('AUTH_FAILED', { reason: e.message, ...extra });
   if (e instanceof GamHttpError && e.status === 429) return gamError('QUOTA_EXCEEDED', { call: e.call, ...extra });

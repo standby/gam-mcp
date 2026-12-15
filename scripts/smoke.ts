@@ -2,6 +2,8 @@ import { createRestGamClient, withRetries } from '../src/gam-client-rest.js';
 import { createGoogleAuth, createAuthFetch, resolveAuthSource } from '../src/auth.js';
 import { resolveDateRange } from '../src/dates.js';
 import { describeLineItemTool } from '../src/tools/describe_line_item.js';
+import { describePricingRulesTool } from '../src/tools/describe_pricing_rules.js';
+import { pricingRulePerformanceTool } from '../src/tools/pricing_rule_performance.js';
 import { noopLogger } from '../src/log.js';
 import type { GAMClient, NetworkInfo } from '../src/gam-client.js';
 import { reportDefinition } from '../src/report-definition.js';
@@ -43,6 +45,9 @@ async function main(): Promise<void> {
   process.stderr.write('4. describe_line_item on live line items...\n');
   await describeSome(client, tz, network);
 
+  process.stderr.write('4b. Pricing rules: list, filter, and performance join...\n');
+  await pricingRules(client, tz, network);
+
   // Opt-in: GAM_SMOKE_SCAN=<n> walks up to n line items looking for a negated
   // custom-targeting clause, the one branch a single line item rarely covers.
   const scan = Number(process.env.GAM_SMOKE_SCAN ?? 0);
@@ -54,8 +59,59 @@ async function main(): Promise<void> {
   process.stderr.write('SMOKE OK\n');
 }
 
+// Checks what unit tests cannot: that GAM parses the combined list filter,
+// whether rule ids are numeric, and that the AdX metrics are accepted beside
+// PRICING_RULE_ID. Counts and enums only — floors are never printed.
+async function pricingRules(client: GAMClient, tz: string, network: NetworkInfo): Promise<void> {
+  const ctx = {
+    client,
+    timezone: tz,
+    logger: noopLogger(),
+    networkCode: network.networkCode,
+    reportTimeZone: network.timeZone,
+    currencyCode: network.currencyCode,
+  };
+  const listed = await describePricingRulesTool.handler({ limit: 50 }, ctx) as Record<string, any>;
+  if ('error' in listed && listed.error.code !== 'ENTITY_NOT_FOUND') {
+    throw new Error(`describe_pricing_rules: ${JSON.stringify(listed.error)}`);
+  }
+  const rules: any[] = listed.pricing_rules ?? [];
+  const types = [...new Set(rules.flatMap((r) => r.subrules.map((s: { type: string }) => s.type)))];
+  process.stderr.write(
+    `   rules=${rules.length} total=${listed.total_size ?? 0} numeric_ids=${rules.every((r) => /^\d+$/.test(r.id))}` +
+    ` subrule_types=${types.join(',') || '-'} referenced=${listed.resolution?.referenced ?? 0}` +
+    ` failed=${listed.resolution?.failed ?? 0}\n`,
+  );
+  // Page 2 through GAM's own token: no rule may repeat from page 1.
+  if (listed.next_page_token) {
+    const next = await describePricingRulesTool.handler({ limit: 50, page_token: listed.next_page_token }, ctx) as Record<string, any>;
+    if ('error' in next) throw new Error(`describe_pricing_rules page 2: ${JSON.stringify(next.error)}`);
+    const seen = new Set(rules.map((r) => r.id));
+    const repeats = next.pricing_rules.filter((r: { id: string }) => seen.has(r.id)).length;
+    process.stderr.write(`   page2 rules=${next.pricing_rules.length} repeats=${repeats} more=${next.truncated}\n`);
+    if (repeats > 0) throw new Error(`page 2 repeated ${repeats} rule(s) from page 1`);
+  }
+  // Both clauses at once: proves GAM accepts `displayName:"x" AND status = Y`.
+  const filtered = await describePricingRulesTool.handler({ query: 'a', status: 'ACTIVE', limit: 1 }, ctx) as Record<string, any>;
+  if ('error' in filtered && filtered.error.code !== 'ENTITY_NOT_FOUND') {
+    throw new Error(`describe_pricing_rules filter: ${JSON.stringify(filtered.error)}`);
+  }
+  process.stderr.write('   combined displayName+status filter accepted\n');
+  const perf = await pricingRulePerformanceTool.handler(
+    { date_range: { relative: 'last_7_days' }, near_floor_pct: 10, top_n: 500 }, ctx,
+  ) as Record<string, any>;
+  if ('error' in perf) throw new Error(`pricing_rule_performance: ${JSON.stringify(perf.error)}`);
+  const flags = perf.rows.flatMap((r: { flags: string[] }) => r.flags);
+  process.stderr.write(
+    `   performance rows=${perf.total_row_count} ` +
+    ['no_delivery', 'non_active_with_traffic', 'ecpm_near_floor', 'unattributed']
+      .map((f) => `${f}=${flags.filter((x: string) => x === f).length}`).join(' ') + '\n',
+  );
+}
+
 async function tinyReport(client: GAMClient, tz: string, network: NetworkInfo): Promise<void> {
-  const range = resolveDateRange({ relative: 'yesterday' }, tz);
+  const range = resolveDateRange({ relative: 'yesterday' }, { timezone: tz, rule: 'historical' });
+  if ('error' in range) throw new Error(`resolveDateRange: ${JSON.stringify(range.error)}`);
   const { report } = await client.defineReport(reportDefinition(
     { dimensions: ['ADVERTISER_ID', 'ADVERTISER_NAME'], metrics: ['IMPRESSIONS'] },
     range,

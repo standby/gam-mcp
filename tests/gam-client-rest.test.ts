@@ -335,3 +335,44 @@ describe('REST GAM client', () => {
     expect(capturedFilter).toBe('displayName = "Q1 Brand"');
   });
 });
+
+describe('listResources', () => {
+  it('pages with one pageSize and the filter, never trims, and keeps GAM\'s totalSize', async () => {
+    const urls: URL[] = [];
+    let n = 0;
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const u = new URL(String(url));
+      urls.push(u);
+      const size = Number(u.searchParams.get('pageSize'));
+      const pricingRules = Array.from({ length: size }, () => ({ name: `networks/12345/pricingRules/${++n}` }));
+      return new Response(JSON.stringify({ pricingRules, nextPageToken: `p${n}`, totalSize: 999 }), { status: 200 });
+    });
+    const client = createRestGamClient({ networkCode: '12345', fetchImpl });
+    // 450 = two full pages of 200; a third page would overshoot, so it stops with a token.
+    const r = await client.listResources('pricingRules', { filter: 'status = ACTIVE', limit: 450 });
+    expect(r.items).toHaveLength(400);
+    expect(r.totalSize).toBe(999);
+    expect(r.nextPageToken).toBe('p400');
+    expect(urls.map((u) => u.pathname)).toEqual(['/v1/networks/12345/pricingRules', '/v1/networks/12345/pricingRules']);
+    expect(urls.map((u) => [u.searchParams.get('pageSize'), u.searchParams.get('filter')]))
+      .toEqual([['200', 'status = ACTIVE'], ['200', 'status = ACTIVE']]);
+  });
+
+  it('throws GamHttpError naming the collection on a non-2xx answer', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{"error":{"status":"PERMISSION_DENIED"}}', { status: 403 }));
+    const client = createRestGamClient({ networkCode: '12345', fetchImpl });
+    await expect(client.listResources('pricingRules', { limit: 10 }))
+      .rejects.toMatchObject({ call: 'listResources(pricingRules)', status: 403, gamStatus: 'PERMISSION_DENIED' });
+  });
+
+  it('starts from the page token it is given', async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      expect(new URL(String(url)).searchParams.get('pageToken')).toBe('p7');
+      return new Response(JSON.stringify({ pricingRules: [{ name: 'networks/12345/pricingRules/8' }] }), { status: 200 });
+    });
+    const client = createRestGamClient({ networkCode: '12345', fetchImpl });
+    const r = await client.listResources('pricingRules', { limit: 10, pageToken: 'p7' });
+    expect(r.items).toHaveLength(1);
+    expect(r.nextPageToken).toBeUndefined();
+  });
+});

@@ -124,6 +124,15 @@ export type GAMClient = {
   // returns inside nested objects like a line item's targeting. Returns null
   // on 404 so callers can degrade to the raw path instead of throwing.
   getResource: (path: string) => Promise<Record<string, unknown> | null>;
+  // List raw resources of one network collection ('pricingRules'), unmapped.
+  // Pages through GAM transparently up to `limit`, starting at `pageToken`.
+  // `filter` is AIP-160 and is passed through as-is. `totalSize` is GAM's
+  // count after filtering, when sent; `nextPageToken` continues the same
+  // filter after the last item returned.
+  listResources: (
+    collection: string,
+    q: { filter?: string; limit: number; pageToken?: string },
+  ) => Promise<{ items: Record<string, unknown>[]; totalSize?: number; nextPageToken?: string }>;
   // The network's identity: its time zone and primary currency (networks.get).
   getNetwork: () => Promise<NetworkInfo>;
   // Throws GamHttpError for any non-2xx answer, 429 included.
@@ -164,6 +173,11 @@ export type MockState = {
   reports?: ReportFixture[];
   // Raw resources keyed by the path getResource() is called with.
   resources?: Record<string, Record<string, unknown>>;
+  // Raw resources listResources() serves, keyed by collection. The mock
+  // understands only `status = X` and `displayName:"q"` joined by AND, and
+  // records every filter it was sent in `listFilters`.
+  collections?: Record<string, Record<string, unknown>[]>;
+  listFilters?: (string | undefined)[];
   networkCode?: string;
   // What getNetwork answers; defaults to Asia/Tokyo and USD.
   network?: { timeZone?: string; currencyCode?: string };
@@ -232,6 +246,26 @@ export function createMockGamClient(state: MockState = {}): GAMClient {
     },
     async getResource(path) {
       return state.resources?.[path] ?? null;
+    },
+    async listResources(collection, { filter, limit, pageToken }) {
+      (state.listFilters ??= []).push(filter);
+      const all = state.collections?.[collection] ?? [];
+      const clauses = filter ? filter.split(' AND ') : [];
+      const items = all.filter((r) => clauses.every((c) => {
+        const eq = /^status = (\w+)$/.exec(c);
+        if (eq) return r.status === eq[1];
+        const has = /^displayName:(".*")$/.exec(c);
+        if (has) return String(r.displayName ?? '').toLowerCase().includes((JSON.parse(has[1]) as string).toLowerCase());
+        throw new Error(`mock: unsupported filter clause ${c}`);
+      }));
+      // Page tokens are offsets here; GAM's are opaque.
+      const offset = pageToken ? Number(pageToken) : 0;
+      const end = offset + limit;
+      return {
+        items: items.slice(offset, end),
+        totalSize: items.length,
+        ...(end < items.length && { nextPageToken: String(end) }),
+      };
     },
     async getNetwork() {
       return {
