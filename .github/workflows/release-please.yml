@@ -42,4 +42,7 @@ jobs:
         run: gh workflow run test.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+          # GitHub evaluates this env even when the `if` above is false, and
+          # release-please sets no `pr` output when it skips (no user-facing
+          # commits), so fromJSON('') would fail the job. Fall back to {}.
+          BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
