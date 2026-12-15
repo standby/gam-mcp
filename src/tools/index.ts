@@ -1,6 +1,8 @@
 import { lookupTool } from './lookup.js';
 import { describeSchemaTool } from './describe_schema.js';
 import { describeLineItemTool } from './describe_line_item.js';
+import { describePricingRulesTool } from './describe_pricing_rules.js';
+import { pricingRulePerformanceTool } from './pricing_rule_performance.js';
 import { runReportTool } from './run_report.js';
 import { fetchReportPageTool } from './fetch_report_page.js';
 import { revenueSummaryTool } from './revenue_summary.js';
@@ -37,6 +39,7 @@ const SHARED_TOOLS: ToolDefinition[] = [
   lookupTool,
   describeSchemaTool,
   describeLineItemTool,
+  describePricingRulesTool,
   runReportTool,
   fetchReportPageTool,
   revenueSummaryTool,
@@ -61,6 +64,7 @@ const SHARED_TOOLS: ToolDefinition[] = [
   findUnusedAdUnitsTool,
   diagnoseFillRateTool,
   diagnoseFloorPricingTool,
+  pricingRulePerformanceTool,
   healthCheckTool,
   usageStatsTool,
 ];

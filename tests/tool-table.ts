@@ -19,6 +19,8 @@ export const VALID_ARGS: Record<string, Record<string, unknown>> = {
   lookup: { entity_type: 'ad_unit', query: 'home', limit: 10, match: 'substring' },
   describe_schema: { kind: 'metric', search: 'impressions', limit: 5 },
   describe_line_item: { ids: [1] },
+  describe_pricing_rules: { query: 'floor', status: 'ACTIVE', limit: 10 },
+  pricing_rule_performance: { date_range: PAST, near_floor_pct: 10, top_n: 5 },
   run_report: {
     dimensions: ['AD_UNIT_ID'],
     metrics: ['IMPRESSIONS'],
@@ -87,6 +89,8 @@ export const ANNOTATIONS: Record<string, Record<string, boolean>> = {
   lookup: GAM,
   describe_schema: LOCAL,
   describe_line_item: GAM,
+  describe_pricing_rules: GAM,
+  pricing_rule_performance: GAM,
   run_report: GAM,
   fetch_report_page: GAM,
   revenue_summary: GAM,
@@ -132,7 +136,7 @@ export function argsFor(tool: string): Record<string, unknown> {
 
 // Tools that never build a report definition.
 export const NO_REPORT = new Set([
-  'lookup', 'describe_schema', 'describe_line_item', 'fetch_report_page', 'health_check', 'usage_stats',
+  'lookup', 'describe_schema', 'describe_line_item', 'describe_pricing_rules', 'fetch_report_page', 'health_check', 'usage_stats',
   'save_query', 'list_saved_queries', 'delete_saved_query',
 ]);
 
@@ -169,6 +173,14 @@ export function toolWorld(over: Partial<ToolContext> = {}): ToolContext {
         custom_targeting_key: [{ id: 11, name: 'section', displayName: 'Section' }],
       },
       resources: { 'lineItems/1': { name: `networks/${NETWORK}/lineItems/1`, displayName: 'Example line item' } },
+      collections: {
+        pricingRules: [{
+          name: `networks/${NETWORK}/pricingRules/1`,
+          displayName: 'Example floor rule',
+          status: 'ACTIVE',
+          pricingSubrules: [{ id: '1', cpmThresholdType: 'FLOOR', cpmThreshold: { currencyCode: 'USD', units: '1' } }],
+        }],
+      },
     },
     { usageCounters: createUsageCounters(), savedQueries: memorySavedQueries(), ...over },
   );

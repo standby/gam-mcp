@@ -240,6 +240,31 @@ export function createRestGamClient(opts: {
       return await res.json() as Record<string, unknown>;
     },
 
+    async listResources(collection: string, q: { filter?: string; limit: number; pageToken?: string }) {
+      const { filter, limit } = q;
+      const items: Record<string, unknown>[] = [];
+      let totalSize: number | undefined;
+      let pageToken = q.pageToken;
+      do {
+        const params = new URLSearchParams({ pageSize: String(Math.min(limit - items.length, 200)) });
+        if (filter) params.set('filter', filter);
+        if (pageToken) params.set('pageToken', pageToken);
+        const res = await fetchImpl(`${networkPath}/${collection}?${params}`);
+        if (!res.ok) throw await httpError(`listResources(${collection})`, res);
+        const body = await res.json() as Record<string, unknown>;
+        items.push(...((body[collection] as Record<string, unknown>[] | undefined) ?? []));
+        if (body.totalSize !== undefined) totalSize = Number(body.totalSize);
+        pageToken = (body.nextPageToken as string | undefined) || undefined;
+      } while (pageToken && items.length < limit);
+      // Each request asks for exactly what is still missing, so the last
+      // token GAM sent continues right after the last item returned.
+      return {
+        items: items.slice(0, limit),
+        ...(totalSize !== undefined && { totalSize }),
+        ...(pageToken && { nextPageToken: pageToken }),
+      };
+    },
+
     async getNetwork() {
       const res = await fetchImpl(networkPath);
       if (!res.ok) throw await httpError('getNetwork', res);
