@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0](https://github.com/standby/gam-mcp/compare/v0.6.2...v0.7.0) (2026-12-15)
+
+
+### Added
+
+* read pricing rules and join them to AdX delivery ([#25](https://github.com/standby/gam-mcp/issues/25)) ([dfaf903](https://github.com/standby/gam-mcp/commit/dfaf903bb5588d94feda30930cf014022518d4fe))
+
+
+### Changed
+
+* release 0.7.0 ([9cef513](https://github.com/standby/gam-mcp/commit/9cef513530bfa32ec74eb8c12eb2e22002b21f19))
+
 ## [0.6.2](https://github.com/standby/gam-mcp/compare/v0.6.1...v0.6.2) (2026-11-27)
 
 
