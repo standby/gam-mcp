@@ -52,10 +52,12 @@ export const pricingRulePerformanceTool: ToolDefinition<typeof inputSchema> = {
 
     let rules: Record<string, unknown>[];
     let totalSize: number | undefined;
+    let more = false;
     try {
       const listed = await ctx.client.listResources('pricingRules', { limit: RULE_LIMIT });
       rules = listed.items;
       totalSize = listed.totalSize;
+      more = listed.nextPageToken !== undefined;
     } catch (e) {
       return toGamError(e);
     }
@@ -122,9 +124,9 @@ export const pricingRulePerformanceTool: ToolDefinition<typeof inputSchema> = {
     }
 
     const warnings = [...report.warnings];
-    if (totalSize !== undefined && totalSize > rules.length) {
+    if (more || (totalSize !== undefined && totalSize > rules.length)) {
       warnings.push(
-        `The network has ${totalSize} pricing rules; only the first ${rules.length} were read, so rules past that ` +
+        `The network has ${totalSize ?? 'more than ' + rules.length} pricing rules; only ${rules.length} were read, so the others ` +
         'show status null and no thresholds, and their no_delivery flags are missing.',
       );
     }
@@ -133,7 +135,7 @@ export const pricingRulePerformanceTool: ToolDefinition<typeof inputSchema> = {
     return derivedEnvelope(ctx, {
       summary:
         `Pricing rule performance ${range.start}..${range.end}: ${items.length} rule row(s) ` +
-        `(${report.rows.length} with AdX delivery, ${rules.length} rule(s) read), ${flagged} flagged; top ${top.length} shown.`,
+        `(${report.rows.length} report row(s), ${rules.length} rule(s) read), ${flagged} flagged; top ${top.length} shown.`,
       inputs: [report.input],
       rows: top,
       total_row_count: items.length,

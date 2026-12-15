@@ -110,6 +110,27 @@ describe('describe_pricing_rules', () => {
     expect(second).toMatchObject({ truncated: false, next_page_token: null });
   });
 
+  it('refuses control characters in query', () => {
+    expect(describePricingRulesTool.input.safeParse({ query: 'a\tb' }).success).toBe(false);
+  });
+
+  it('fetches ids in waves of at most 20', async () => {
+    const inner = createMockGamClient({ resources: RESOURCES });
+    let inFlight = 0; let peak = 0;
+    const client: GAMClient = {
+      ...inner,
+      getResource: async (p) => {
+        inFlight++; peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 1));
+        inFlight--;
+        return p.startsWith('pricingRules/') ? null : inner.getResource(p);
+      },
+    };
+    const r = await run({ ids: Array.from({ length: 45 }, (_, i) => i + 1) }, {}, client);
+    expect(r.error.code).toBe('ENTITY_NOT_FOUND');
+    expect(peak).toBe(20);
+  });
+
   it('refuses page_token with ids', async () => {
     const r = await run({ ids: [21], page_token: 'x' });
     expect(r.error.code).toBe('INVALID_INPUT');

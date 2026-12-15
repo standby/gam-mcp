@@ -46,6 +46,15 @@ describe('pricing_rule_performance', () => {
     expect(byId['0']).toMatchObject({ status: null, flags: ['unattributed'] });
   });
 
+  it('warns when the rule list was cut short, even without a totalSize', async () => {
+    const ctx = makeCtx({ reports: [{ query: QUERY, rows: ROWS }] });
+    const inner = ctx.client;
+    ctx.client = { ...inner, listResources: async () => ({ items: RULES, nextPageToken: 'more' }) };
+    const input = pricingRulePerformanceTool.input.parse({ date_range: { start: '2026-09-01', end: '2026-09-07' } });
+    const r = await pricingRulePerformanceTool.handler(input, ctx) as any;
+    expect(r.warnings.join(' ')).toMatch(/more than 4 pricing rules; only 4 were read/);
+  });
+
   it('honours near_floor_pct', async () => {
     const r = await run({ near_floor_pct: 1 });
     expect(r.rows.find((x: any) => x.PRICING_RULE_ID === '1').flags).toEqual([]);

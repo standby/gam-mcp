@@ -9,14 +9,14 @@ const STATUSES = ['ACTIVE', 'INACTIVE', 'ARCHIVED'] as const;
 const inputSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1).max(50).optional()
     .describe('Pricing rule IDs to describe, 1-50. Omit to list rules matching query/status instead.'),
-  query: z.string().min(1).optional()
+  query: z.string().min(1).regex(/^[^\u0000-\u001f]*$/, 'no control characters').optional()
     .describe('Text to match as part of the pricing rule display name. Not allowed together with ids.'),
   status: z.enum(STATUSES).optional()
     .describe('Return only rules with this status. Omit for every status. Not allowed together with ids.'),
   limit: z.number().int().min(1).max(200).default(50)
     .describe('Most rules to return when listing, 1-200.'),
   page_token: z.string().min(1).optional()
-    .describe('next_page_token from a previous call, to list the following rules. Repeat the same query and status.'),
+    .describe('next_page_token from a previous call, to list the following rules. Repeat the same query, status and limit.'),
 }).strict();
 
 export type Subrule = {
@@ -93,9 +93,12 @@ export const describePricingRulesTool: ToolDefinition<typeof inputSchema> = {
     let nextPageToken: string | undefined;
     try {
       if (input.ids) {
-        const fetched = await Promise.all(
-          input.ids.map(async (id) => ({ id, raw: await ctx.client.getResource(`pricingRules/${id}`) })),
-        );
+        // RESOLVE_BATCH-sized waves, like resolvePaths: 50 GETs at once get throttled.
+        const fetched: { id: number; raw: Record<string, unknown> | null }[] = [];
+        for (let i = 0; i < input.ids.length; i += 20) {
+          fetched.push(...await Promise.all(input.ids.slice(i, i + 20)
+            .map(async (id) => ({ id, raw: await ctx.client.getResource(`pricingRules/${id}`) }))));
+        }
         rules = fetched.flatMap((f) => (f.raw ? [f.raw] : []));
         notFound = fetched.filter((f) => f.raw === null).map((f) => f.id);
       } else {

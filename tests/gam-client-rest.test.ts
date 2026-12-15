@@ -337,27 +337,25 @@ describe('REST GAM client', () => {
 });
 
 describe('listResources', () => {
-  it('pages with the filter, stops at the limit and keeps GAM\'s totalSize', async () => {
+  it('pages with one pageSize and the filter, never trims, and keeps GAM\'s totalSize', async () => {
     const urls: URL[] = [];
+    let n = 0;
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const u = new URL(String(url));
       urls.push(u);
-      const page = u.searchParams.get('pageToken') ?? '0';
-      const rule = (n: number) => ({ name: `networks/12345/pricingRules/${n}` });
-      const body = page === '0'
-        ? { pricingRules: [rule(1), rule(2)], nextPageToken: 'p1', totalSize: 5 }
-        : { pricingRules: [rule(3), rule(4)], nextPageToken: 'p2', totalSize: 5 };
-      return new Response(JSON.stringify(body), { status: 200 });
+      const size = Number(u.searchParams.get('pageSize'));
+      const pricingRules = Array.from({ length: size }, () => ({ name: `networks/12345/pricingRules/${++n}` }));
+      return new Response(JSON.stringify({ pricingRules, nextPageToken: `p${n}`, totalSize: 999 }), { status: 200 });
     });
     const client = createRestGamClient({ networkCode: '12345', fetchImpl });
-    const r = await client.listResources('pricingRules', { filter: 'status = ACTIVE', limit: 3 });
-    expect(r.items.map((x) => x.name)).toEqual([1, 2, 3].map((n) => `networks/12345/pricingRules/${n}`));
-    expect(r.totalSize).toBe(5);
-    // The second request asked for exactly one more, so its token continues after item 3.
-    expect(r.nextPageToken).toBe('p2');
+    // 450 = two full pages of 200; a third page would overshoot, so it stops with a token.
+    const r = await client.listResources('pricingRules', { filter: 'status = ACTIVE', limit: 450 });
+    expect(r.items).toHaveLength(400);
+    expect(r.totalSize).toBe(999);
+    expect(r.nextPageToken).toBe('p400');
     expect(urls.map((u) => u.pathname)).toEqual(['/v1/networks/12345/pricingRules', '/v1/networks/12345/pricingRules']);
     expect(urls.map((u) => [u.searchParams.get('pageSize'), u.searchParams.get('filter')]))
-      .toEqual([['3', 'status = ACTIVE'], ['1', 'status = ACTIVE']]);
+      .toEqual([['200', 'status = ACTIVE'], ['200', 'status = ACTIVE']]);
   });
 
   it('throws GamHttpError naming the collection on a non-2xx answer', async () => {

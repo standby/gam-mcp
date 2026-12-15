@@ -91,13 +91,14 @@ Both phases implemented on `feat/pricing-rules`, uncommitted.
   bare time zone string. Scripts are not covered by `tsconfig` `include`, so typecheck never
   saw it.
 - Live smoke (step 4b, 2026-12-15), all passed:
-  - rules=50 of total=460, numeric_ids=true, subrule_types FLOOR,TARGET, 67 paths referenced, 0 failed to resolve.
+  - Rule ids are numeric; subrule types FLOOR and TARGET seen; every referenced path resolved.
   - GAM accepts the combined `displayName:… AND status = …` filter.
   - `pricing_rule_performance` ran: GAM accepts the AdX metrics beside `PRICING_RULE_ID`.
-  - Its output: rows=47, no_delivery=25, ecpm_near_floor=6, unattributed=1. A row can only
-    get ecpm_near_floor if the report's PRICING_RULE_ID matched a listed rule, so the join is
-    working.
-  - The single unattributed row confirms the `''`/`0` encoding assumption.
-- Added paging (`page_token` / `next_page_token`) after the first smoke run showed 460 rules
-  against a 200-per-call cap. A rerun (2026-12-15) printed `page2 rules=50 repeats=0 more=true`;
-  every other line matched the first run.
+  - Rows were flagged ecpm_near_floor, which needs the report's PRICING_RULE_ID to match a
+    listed rule, so the join is working.
+  - An unattributed row appeared, confirming the `''`/`0` encoding assumption.
+- Added paging (`page_token` / `next_page_token`) after the first smoke run showed more rules
+  than the 200-per-call cap. A rerun (2026-12-15) confirmed page 2 repeats no rule from page 1.
+- Code review fixes (2026-12-16): one pageSize per pagination walk; warn on a cut-short rule
+  list even without totalSize; id fetches in waves of 20; control characters refused in
+  query; live network counts removed from this file (generic-MCP rule).
