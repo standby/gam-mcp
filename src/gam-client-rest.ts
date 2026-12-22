@@ -164,7 +164,7 @@ export function createRestGamClient(opts: {
     const body = await res.text();
     try {
       return JSON.parse(body, (_key, v: unknown) => typeof v === 'string'
-        ? v.replaceAll('networks/%network_code%/', `networks/${opts.networkCode}/`)
+        ? v.replace(/^networks\/%network_code%\//, `networks/${opts.networkCode}/`)
         : v) as Record<string, unknown>;
     } catch {
       // The parser's message quotes the body, which can hold partner

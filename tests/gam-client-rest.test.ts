@@ -523,4 +523,13 @@ describe('the useful part of a long GAM error body', () => {
       expect((await failure(text)).detail).toBe(text.slice(0, 500));
     },
   );
+
+  it('fills in %network_code% only in strings that are resource paths', async () => {
+    const text = 'see networks/%network_code%/bidders/7';
+    const client = createRestGamClient({ networkCode: '12345', fetchImpl: vi.fn(async () => new Response(JSON.stringify({
+      pricingRules: [{ displayName: text, bidders: ['networks/%network_code%/bidders/7'] }],
+    }), { status: 200 })) });
+    const { items } = await client.listResources('pricingRules', { limit: 10 });
+    expect(items).toEqual([{ displayName: text, bidders: ['networks/12345/bidders/7'] }]);
+  });
 });

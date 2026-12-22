@@ -328,16 +328,19 @@ async function findGeo(ctx: ToolContext, query: string): Promise<string | GamErr
     const path = `networks/${ctx.networkCode}/geoTargets/${query}`;
     return (await ctx.client.getResource(path)) ? path : missing;
   }
-  const { items } = await ctx.client.listResources('geoTargets', {
+  const listed = await ctx.client.listResources('geoTargets', {
     filter: `displayName = ${JSON.stringify(query)}`, limit: 200,
   });
   // GAM reads `*` in the filter as a wildcard, so the name is checked again.
-  const hits = items.filter((g) => sameText(g.displayName, query));
-  if (!hits.length) return missing;
-  if (hits.length === 1) return String(hits[0].name);
+  const hits = listed.items.filter((g) => sameText(g.displayName, query));
+  // With matches left unread, one hit may not be the only one, nor none mean none.
+  const whole = isWholeList(listed);
+  if (whole && !hits.length) return missing;
+  if (whole && hits.length === 1) return String(hits[0].name);
   return gamError('AMBIGUOUS_NAME', {
     entity_type: 'geo_target',
     query,
+    ...(!whole && { hint: 'Too many geo targets match to read them all. Pass the numeric geo target ID.' }),
     candidates: hits.map((g) => ({
       id: tailId(String(g.name)), name: g.displayName, type: g.type ?? null, region_code: g.regionCode ?? null,
     })),

@@ -276,6 +276,11 @@ describe('pricing_rule_performance: requests and scope', () => {
     expect(await own(null, [[100, 300, 0.5]])).toEqual(['no_delivery', 'demand_blocked_or_absent']);
   });
 
+  it('does not take a missing impression count for zero', async () => {
+    const r = await world({ rules: [prule(1, { targeting: on(100) })], rows: [ruleRow(1, [0, null, null, null, null])], unitRows: [[100, 300, 0.5]] });
+    expect(r.rows[0]).toMatchObject({ adx_impressions: null, flags: [] });
+  });
+
   it('warns of ad units in scope with a figure missing', async () => {
     const rules = [prule(1, { targeting: on(10, true) }), prule(2, { targeting: on(10, true) })];
     const r = await world({ rules, unitRows: [[100, 10, null], [101, null, 0.5], [10, 0, null], [20, 5, null]] });
@@ -301,7 +306,7 @@ describe('pricing_rule_performance: requests and scope', () => {
       rows: [ruleRow(3, [0, null, 0, 0, null])], unitRows: [[100, 5, 0]],
     }, QUERY.dimensions, 7));
     expect(r.rows.map((x: any) => [x.PRICING_RULE_ID, x.flags])).toEqual([
-      ['3', ['no_delivery', 'demand_blocked_or_absent']], ['1', ['no_delivery']], ['2', ['no_delivery']],
+      ['3', ['no_delivery', 'demand_blocked_or_absent']], ['1', []], ['2', []],
     ]);
   });
 

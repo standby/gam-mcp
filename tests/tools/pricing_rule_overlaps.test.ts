@@ -410,6 +410,18 @@ describe('pricing_rule_overlaps: filters', () => {
     expect((await run([], { geo: 'Country*' }, { wrap })).error.code).toBe('ENTITY_NOT_FOUND');
   });
 
+  it('asks for the geo ID when GAM has more matches than were read', async () => {
+    for (const items of [[GEOS[0]], []]) {
+      const wrap = (c: GAMClient): GAMClient => ({
+        ...c,
+        listResources: async (col, q) => (col === 'geoTargets' ? { items, nextPageToken: 'more' } : c.listResources(col, q)),
+      });
+      const { error } = await run([], { geo: 'Country One' }, { wrap });
+      expect(error.code).toBe('AMBIGUOUS_NAME');
+      expect(error.hint).toMatch(/numeric geo target ID/);
+    }
+  });
+
   it('size drops rules and subrules that cannot match it', async () => {
     const inventorySize = (...s: string[]) => ({ inventorySizeTargeting: { targetedInventorySizes: sizes(...s).sizeSelector.sizes } });
     const r = await run([

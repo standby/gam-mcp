@@ -73,7 +73,8 @@ export const pricingRulePerformanceTool: ToolDefinition<typeof inputSchema> = {
   description:
     'Join each pricing rule\'s configured thresholds (read live, as in describe_pricing_rules) with its Ad Exchange ' +
     'delivery over a date range: AdX impressions, revenue and eCPM per PRICING_RULE_ID, the rule\'s status and ' +
-    'lowest FLOOR/TARGET threshold, and flags: `no_delivery` (ACTIVE rule with no AdX impressions in the range), ' +
+    'lowest FLOOR/TARGET threshold, and flags: `no_delivery` (ACTIVE rule with no AdX impressions in the range; ' +
+    'left off when the count is missing, or the rule has no row in an incomplete report), ' +
     '`no_scope_traffic` (no_delivery, and its ad units had no AdX requests either), `demand_blocked_or_absent` ' +
     '(no_delivery and no matched requests of its own, although its ad units had AdX requests: the threshold may ' +
     'block demand, there may be none, or ' +
@@ -152,7 +153,9 @@ export const pricingRulePerformanceTool: ToolDefinition<typeof inputSchema> = {
       const flags: Flag[] = [];
       const delivered = cells.imps !== null && cells.imps > 0;
       if (isUnattributed(id)) flags.push('unattributed');
-      if (status === 'ACTIVE' && !delivered) flags.push('no_delivery');
+      // An empty cell, or no row in a cut-short report, leaves delivery unknown.
+      const undelivered = cells.imps === 0 || (!seen.has(id) && report.complete);
+      if (status === 'ACTIVE' && undelivered) flags.push('no_delivery');
       if ((status === 'INACTIVE' || status === 'ARCHIVED') && delivered) flags.push('non_active_with_traffic');
       if (floor !== null && floor > 0 && cells.ecpm !== null && delivered && cells.ecpm <= floor * nearFactor &&
         !changed.has(id)) {
@@ -188,7 +191,7 @@ export const pricingRulePerformanceTool: ToolDefinition<typeof inputSchema> = {
       return toRow(id, cellText(r.PRICING_RULE_NAME), figuresOf(r));
     });
     items.sort((a, b) => (b.rev ?? -Infinity) - (a.rev ?? -Infinity));
-    // ACTIVE or requested rules absent from the report: their delivery in range is none.
+    // ACTIVE or requested rules absent from the report.
     for (const r of rules) {
       const id = ruleId(r);
       if ((wanted || r.status === 'ACTIVE') && !seen.has(id)) items.push(toRow(id, '', NO_FIGURES));
@@ -256,9 +259,8 @@ export const pricingRulePerformanceTool: ToolDefinition<typeof inputSchema> = {
     const rows = top.map((row) => {
       const id = row.PRICING_RULE_ID;
       const scope = scopes.byId.get(id) ?? null;
-      // Its own requests were matched, so demand did reach it; and with rows
-      // missing from the report, one without a row may have delivered.
-      const reached = (row.adx_requests ?? 0) > 0 || (!seen.has(id) && !report.complete);
+      // Its own requests were matched, so demand did reach it.
+      const reached = (row.adx_requests ?? 0) > 0;
       const quiet: Flag[] = !row.flags.includes('no_delivery') || reached || !scope || scope.adx_requests === null ? []
         : scope.adx_requests > 0 ? ['demand_blocked_or_absent']
           : scopes.mayMissUnits ? [] : ['no_scope_traffic'];
