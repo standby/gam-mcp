@@ -15,6 +15,7 @@ import { GAM_SCHEMA } from './schema.js';
 import { PROMPTS, renderPrompt } from './prompts.js';
 import type { ToolContext, ToolDefinition } from './report-tool-builder.js';
 import { gamError, isGamError, type GamErrorEnvelope } from './errors.js';
+import { caughtError } from './report-exec.js';
 import { toJsonSchema } from './json-schema.js';
 import { describeInputError } from './tool-input.js';
 
@@ -192,7 +193,7 @@ export function buildMcpServer(ctx: ToolContext, opts: ServerOptions): Server {
       end(true);
       return { content: [{ type: 'text', text }] };
     } catch (e) {
-      return failed(gamError('INTERNAL_ERROR', { reason: e instanceof Error ? e.message : String(e) }));
+      return failed(caughtError(e));
     }
   });
 

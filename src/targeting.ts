@@ -1,14 +1,19 @@
 // Helpers for reading GAM targeting: find the resource paths it references,
 // resolve them to labels, and flatten custom targeting into readable clauses.
+import { withoutBody } from './gam-client.js';
 import type { ToolContext } from './report-tool-builder.js';
 
-// Resource paths GAM embeds inside targeting (line items, pricing rules) and
-// pricing-rule candidate selectors. Only these collections carry a label worth
-// resolving; every other string passes through untouched. The selector
-// collections' ids are typed by the API only as [^/]+, not as numbers.
+// Resource paths GAM embeds inside targeting (line items, pricing rules, yield
+// groups), pricing-rule candidate selectors and yield group ad sources. Only these collections carry a label worth
+// resolving; every other string passes through untouched. The selector and
+// geo/technology collections' ids are not assumed to be numbers: the API types
+// the selector ones only as [^/]+.
 const RESOLVABLE_PATH = new RegExp(
   '^networks/\\d+/(?:(?:customTargetingKeys|customTargetingValues|adUnits|placements)/\\d+' +
-  '|(?:bidders|adCategories|exchangeAdvertisers|exchangeBrands)/[^/]+)$',
+  '|(?:bidders|adCategories|exchangeAdvertisers|exchangeBrands' +
+  '|geoTargets|deviceCategories|browsers|operatingSystems|operatingSystemVersions|mobileCarriers' +
+  '|deviceManufacturers|deviceCapabilities|bandwidthGroups|browserLanguages' +
+  '|mobileDevices|mobileDeviceSubmodels|companies)/[^/]+)$',
 );
 
 export type Resolved = { id: string; name: string; displayName?: string };
@@ -19,28 +24,39 @@ export type Resolved = { id: string; name: string; displayName?: string };
 // like a deleted resource. Measured: 229 paths in one shot lost 124 of them.
 const RESOLVE_BATCH = 20;
 
-// Fetch each path's resource, RESOLVE_BATCH at a time. A 404 leaves the path
-// unresolved (the resource is gone); any other failure is counted in `failed`
+// Fetch each path's raw resource, RESOLVE_BATCH at a time. A 404 leaves the
+// path out (the resource is gone); any other failure is counted in `failed`
 // and logged, so the caller can tell a throttled lookup from an absent one.
-export async function resolvePaths(
+export async function fetchPaths(
   ctx: ToolContext,
   paths: string[],
   logEvent: string,
-): Promise<{ resolved: Map<string, Resolved>; failed: number }> {
-  const resolved = new Map<string, Resolved>();
+): Promise<{ found: Map<string, Record<string, unknown>>; failed: number }> {
+  const found = new Map<string, Record<string, unknown>>();
   let failed = 0;
   for (let i = 0; i < paths.length; i += RESOLVE_BATCH) {
     await Promise.all(paths.slice(i, i + RESOLVE_BATCH).map(async (path) => {
       try {
         const r = await ctx.client.getResource(path);
-        if (r) resolved.set(path, toResolved(path, r));
+        if (r) found.set(path, r);
       } catch (e) {
         failed++;
-        ctx.logger.warn(logEvent, { path, message: e instanceof Error ? e.message : String(e) });
+        const safe = withoutBody(e);
+        ctx.logger.warn(logEvent, { path, message: safe instanceof Error ? safe.message : String(safe) });
       }
     }));
   }
-  return { resolved, failed };
+  return { found, failed };
+}
+
+// fetchPaths, with each resource reduced to its label.
+export async function resolvePaths(
+  ctx: ToolContext,
+  paths: string[],
+  logEvent: string,
+): Promise<{ resolved: Map<string, Resolved>; failed: number }> {
+  const { found, failed } = await fetchPaths(ctx, paths, logEvent);
+  return { resolved: new Map([...found].map(([path, r]) => [path, toResolved(path, r)])), failed };
 }
 
 // Walk any nested value collecting GAM resource paths we know how to label.

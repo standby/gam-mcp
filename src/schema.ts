@@ -223,16 +223,16 @@ export function resolveReportType(
   return (PREFERENCE.find((t) => intersection.has(t)) ?? [...intersection][0]) as ReportType;
 }
 
-// Pre-flight a query against the curated incompatibility matrix. Returns a
-// list of conflicts {a, b} (only one direction per pair), or [] if clean.
-// The matrix is best-effort — GAM is still the source of truth, so callers
-// should treat this as a hint, not a hard validator. Empty result does not
-// guarantee GAM will accept the combo.
+// The pairs in a query that are on the curated matrix, one direction per pair,
+// over dimensions, metrics and filter fields. Only some are measured
+// rejections (MEASURED_REJECTIONS); refuse-incompatible.ts tells them apart. A
+// clean result does not guarantee GAM will accept the query.
 export function findIncompatibilities(q: {
   dimensions: string[];
   metrics: string[];
+  filters?: { field: string }[];
 }): Array<{ a: string; b: string }> {
-  const all = [...q.dimensions, ...q.metrics];
+  const all = [...new Set([...q.dimensions, ...q.metrics, ...(q.filters ?? []).map((f) => f.field)])];
   const seen = new Set<string>();
   const conflicts: Array<{ a: string; b: string }> = [];
   for (const a of all) {

@@ -23,6 +23,15 @@ export function ratio(a: number | null, b: number | null): number | null {
   return Number.isFinite(r) ? r : null;
 }
 
+// The sum, or null when any part is unknown. Nothing to add is zero.
+export const sum = (values: (number | null)[]): number | null =>
+  values.reduce((a, b) => (a === null || b === null ? null : a + b), 0);
+
+// Matched requests from a row's requests and match rate, the weight of a pooled
+// match rate. No requests match none, whatever the rate says.
+export const matched = (requests: number | null, rate: number | null): number | null =>
+  (requests === 0 ? 0 : requests === null || rate === null ? null : requests * rate);
+
 export type Derived = {
   value?: unknown;
   method: string;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { failedLookupWarning, resolutionOf } from '../config-resources.js';
 import { gamError } from '../errors.js';
 import { READS_GAM, type ToolDefinition, type ToolContext } from '../report-tool-builder.js';
 import { collectPaths, flattenCustomTargeting, resolvePaths } from '../targeting.js';
@@ -18,8 +19,10 @@ export const describeLineItemTool: ToolDefinition<typeof inputSchema> = {
     'Two derivations are added. `custom_targeting` flattens targeting.customTargeting into readable clauses: ' +
     'clauses are OR\'d with each other, literals within one clause are AND\'d, and `op` is "IS ANY OF" for a ' +
     'positive literal or "IS NONE OF" for a negated one. `resolved_paths` maps every GAM resource path found in ' +
-    'the targeting — publisher-configured custom targeting keys and values, ad units, placements — to its API code ' +
-    'and display name; a path that cannot be resolved is simply absent and the raw path stands. ' +
+    'the targeting (ad units, placements, custom targeting keys/values, bidders, ad categories, exchange ' +
+    'advertisers and brands, geo targets, device categories, manufacturers and capabilities, mobile devices and ' +
+    'submodels, browsers and browser languages, operating systems and versions, mobile carriers, bandwidth groups) ' +
+    'to its API code or display name; a path that cannot be resolved is simply absent and the raw path stands. ' +
     'No reporting dimension exposes a targeting expression, so this is the only way to see what a line item ' +
     'targets: read it here rather than inferring it from delivery data. Read-only.',
   input: inputSchema,
@@ -53,20 +56,10 @@ export const describeLineItemTool: ToolDefinition<typeof inputSchema> = {
         `; ${resolved.size} of ${unique.length} targeting resource path(s) resolved` +
         (failed ? `, ${failed} failed to fetch` : '') + '.',
       // Qualifiers before data (spec §1.1).
-      ...(failed ? {
-        warnings: [
-          `${failed} targeting resource path(s) could not be fetched (rate limit or permission), ` +
-          'so their labels fall back to the raw resource path. Those labels are unknown, not absent — re-run for complete output.',
-        ],
-      } : {}),
+      ...(failed ? { warnings: [failedLookupWarning(failed, 'targeting resource')] } : {}),
       line_items,
       resolved_paths: Object.fromEntries(resolved),
-      resolution: {
-        referenced: unique.length,
-        resolved: resolved.size,
-        missing: unique.length - resolved.size - failed,
-        failed,
-      },
+      resolution: resolutionOf(unique.length, resolved.size, failed),
       ...(notFound.length ? { not_found: notFound } : {}),
     };
   },

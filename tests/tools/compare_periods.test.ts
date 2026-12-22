@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { comparePeriodsTool } from '../../src/tools/compare_periods.js';
 import { makeCtx } from '../helpers.js';
+import { GamHttpError } from '../../src/gam-client.js';
 
 describe('compare_periods', () => {
   it('joins base and previous_period rows, emits delta_pct, includes one-sided rows', async () => {
@@ -271,5 +272,55 @@ describe('compare_periods', () => {
     if ('error' in r) throw new Error(JSON.stringify(r));
     expect(r.rows![0].RENDERED_CREATIVE_SIZE).toBe('300x250');
     expect(r.warnings.join(' ')).toMatch(/CREATIVE_SIZE.*RENDERED_CREATIVE_SIZE/);
+  });
+});
+
+describe('compare_periods combinations GAM refuses', () => {
+  it('returns the run_report refusal and defines no report', async () => {
+    const ctx = makeCtx({});
+    ctx.client = { ...ctx.client, defineReport: async () => { throw new Error('should not be reached'); } };
+    const r = await comparePeriodsTool.handler(comparePeriodsTool.input.parse({
+      dimensions: ['DATE'], metrics: ['AD_REQUESTS'], comparison: 'previous_period',
+      base_range: { start: '2026-09-01', end: '2026-09-07' },
+      filters: [{ field: 'APP_VERSION', op: '=', value: '1' }],
+    }), ctx) as any;
+    expect(r.error.code).toBe('INVALID_INPUT');
+    expect(r.error.details.conflicts).toEqual([{ a: 'AD_REQUESTS', b: 'APP_VERSION' }]);
+  });
+});
+
+describe('compare_periods with an unverified pair', () => {
+  const WARNING = 'GAM may refuse this: AD_REQUESTS with LINE_ITEM_ID is on an older, unverified incompatibility list.';
+  const query = { dimensions: ['LINE_ITEM_ID'], metrics: ['AD_REQUESTS'] };
+  const args = () => comparePeriodsTool.input.parse({
+    ...query, comparison: 'previous_period', base_range: { start: '2026-09-01', end: '2026-09-07' },
+  });
+
+  it('runs it and warns', async () => {
+    const r = await comparePeriodsTool.handler(args(), makeCtx({ reports: [{ query, rows: [] }] })) as any;
+    expect(r.warnings).toContain(WARNING);
+  });
+
+  it('names it when GAM refuses it', async () => {
+    const ctx = makeCtx({});
+    ctx.client = { ...ctx.client, defineReport: async () => { throw new GamHttpError('defineReport', 400, undefined, ''); } };
+    const r = await comparePeriodsTool.handler(args(), ctx) as any;
+    expect(r.error.code).toBe('REQUEST_REJECTED');
+    expect(r.error.hint).toContain(WARNING);
+  });
+
+  it('names it when GAM refuses only the earlier period', async () => {
+    const ctx = makeCtx({ reports: [{ query, rows: [] }] });
+    const inner = ctx.client;
+    ctx.client = {
+      ...inner,
+      defineReport: async (d) => {
+        if (JSON.stringify(d).includes('"month":8')) throw new GamHttpError('defineReport', 400, undefined, '');
+        return inner.defineReport(d);
+      },
+    };
+    const r = await comparePeriodsTool.handler(args(), ctx) as any;
+    expect(r.error.code).toBe('REQUEST_REJECTED');
+    expect(r.error.hint).toContain(WARNING);
   });
 });

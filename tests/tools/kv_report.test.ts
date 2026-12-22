@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { kvReportTool } from '../../src/tools/kv_report.js';
 import { createMockGamClient } from '../../src/gam-client.js';
 import { counted, makeCtx, ok } from '../helpers.js';
-import type { GAMClient } from '../../src/gam-client.js';
+import { GamHttpError, type GAMClient } from '../../src/gam-client.js';
 import { definitionRange, type ReportDefinition } from '../../src/report-definition.js';
 
 describe('kv_report', () => {
@@ -107,6 +107,14 @@ describe('kv_report', () => {
       { fieldFilter: { field: { dimension: 'CUSTOM_DIMENSION_0_VALUE' }, operation: 'IN', values: [{ stringValue: '479' }] } },
       { fieldFilter: { field: { dimension: 'AD_UNIT_ID' }, operation: 'IN', values: [{ intValue: '777' }] } },
     ]);
+  });
+
+  it('gives the form of kv without an example key or value', async () => {
+    const r = await kvReportTool.handler({ kv: ' =x' } as any, makeCtx()) as any;
+    for (const text of [r.error.hint, kvReportTool.description]) {
+      expect(text).toContain("kv='<key>=<value>'");
+      expect(text).not.toMatch(/\w=\d/);
+    }
   });
 
   // report-exec.ts's pageEnvelope appends a generic "(filtered by ...)"
@@ -228,5 +236,36 @@ describe('kv_report', () => {
       });
       expect(counters.report_definitions_created).toBe(0);
     });
+  });
+});
+
+describe('kv_report combinations', () => {
+  const base = { kv: 'section=news', date_range: { start: '2026-09-01', end: '2026-09-07' }, metrics: ['AD_REQUESTS'] };
+  const WARNING = 'GAM may refuse this: AD_REQUESTS with LINE_ITEM_ID is on an older, unverified incompatibility list.';
+  const world = () => makeCtx({
+    entities: { custom_targeting_key: [{ id: 11, name: 'section' }] },
+    reports: [{ query: { dimensions: ['CUSTOM_DIMENSION_0_VALUE'], metrics: ['AD_REQUESTS'] }, rows: [] }],
+  });
+  const run = (ctx: ReturnType<typeof world>, over: Record<string, unknown>) =>
+    kvReportTool.handler(kvReportTool.input.parse({ ...base, ...over }), ctx) as Promise<any>;
+
+  it('refuses a measured pair and defines no report', async () => {
+    const ctx = world();
+    ctx.client = { ...ctx.client, defineReport: async () => { throw new Error('should not be reached'); } };
+    const r = await run(ctx, { dimensions: ['APP_VERSION'] });
+    expect(r.error.code).toBe('INVALID_INPUT');
+    expect(r.error.details.conflicts).toEqual([{ a: 'APP_VERSION', b: 'AD_REQUESTS' }]);
+  });
+
+  it('sends an unverified pair with a warning', async () => {
+    expect((await run(world(), { line_item_id: 1 })).warnings).toContain(WARNING);
+  });
+
+  it('names an unverified pair when GAM refuses it', async () => {
+    const ctx = world();
+    ctx.client = { ...ctx.client, defineReport: async () => { throw new GamHttpError('defineReport', 400, undefined, ''); } };
+    const r = await run(ctx, { line_item_id: 1 });
+    expect(r.error.code).toBe('REQUEST_REJECTED');
+    expect(r.error.hint).toContain(WARNING);
   });
 });

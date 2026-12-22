@@ -35,8 +35,9 @@ export const describeSchemaTool: ToolDefinition<typeof inputSchema> = {
     'List the GAM dimensions and metrics this MCP can query in run_report. GAM declares ~1290 of them, ' +
     'so filter: report_type (what can appear in one request together), family (name prefix), or search ' +
     '(substring). An unfiltered call returns names and types only; any filter turns on descriptions. ' +
-    'Also returns a curated incompatibility hint (`incompatible_with`) listing names GAM refuses to ' +
-    'combine — e.g. KEY_VALUES_NAME ⊥ AD_REQUESTS. That matrix is best-effort: an empty ' +
+    'Also returns a curated incompatibility hint (`incompatible_with`) listing names that may not ' +
+    'combine — e.g. KEY_VALUES_NAME ⊥ AD_REQUESTS. Only some pairs are measured: run_report refuses those ' +
+    'and their ID twins, and sends the others with a warning. The matrix is not exhaustive: an empty ' +
     '`incompatible_with` does not guarantee GAM will accept the combination.',
   input: inputSchema,
   annotations: READS_LOCAL,

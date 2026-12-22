@@ -1,4 +1,4 @@
-// Hand-curated schema prose and the observed incompatibility matrix.
+// Hand-curated schema prose and the incompatibility matrix.
 //
 // schema-generated.ts is rewritten wholesale by scripts/refresh-schema.ts;
 // anything worth keeping across a regeneration lives HERE and is merged over
@@ -7,12 +7,28 @@
 // scripts/schema-gap.ts), so this file cannot resurrect a dimension GAM has
 // dropped.
 //
-// `incompatible_with` lists names GAM refuses to combine with this entry in a
-// single report. Curated from observed 400s — not exhaustive, but it surfaces
-// the cases callers hit most so describe_schema can flag them upfront.
-// Symmetric on purpose: A -> [B] AND B -> [A] both appear.
+// `incompatible_with` lists names that may not combine with this entry in a
+// single report. It is not exhaustive, and only the pairs also named in
+// MEASURED_REJECTIONS below are known from a GAM 400. The rest are older and
+// unverified, and at least some were wrong: they are a hint for
+// describe_schema and a warning on a query, never grounds to refuse one.
+// Add an entry in both directions. Some older pairs are listed on one side
+// only; findIncompatibilities looks at both sides of every pair.
 
-export type Override = { name: string; description: string; incompatible_with?: string[] };
+// Without a description, the generated one stands.
+export type Override = { name: string; description?: string; incompatible_with?: string[] };
+
+// The [dimension, metric] pairs GAM was measured to reject, each with the ID
+// twin of its dimension (not measured itself). The report tools refuse these
+// without asking GAM, so add only a rejection that has been observed, and put
+// it in the matrix too.
+export const MEASURED_REJECTIONS: [string, string][] = [
+  ['KEY_VALUES_NAME', 'REVENUE'], ['KEY_VALUES_ID', 'REVENUE'],
+  ['KEY_VALUES_NAME', 'AD_REQUESTS'], ['KEY_VALUES_ID', 'AD_REQUESTS'],
+  ['PRESENTED_SECURE_SIGNAL_NAME', 'REVENUE'], ['PRESENTED_SECURE_SIGNAL_ID', 'REVENUE'],
+  ['APP_VERSION', 'AD_REQUESTS'],
+  ['VIDEO_SDK_VERSION_NAME', 'AD_REQUESTS'], ['VIDEO_SDK_VERSION', 'AD_REQUESTS'],
+];
 
 export const CURATED_DIMENSIONS: Override[] = [
   { name: "DATE", description: "Calendar date in network timezone." },
@@ -72,10 +88,15 @@ export const CURATED_DIMENSIONS: Override[] = [
     incompatible_with: ["AD_REQUESTS","UNFILLED_IMPRESSIONS","AD_SERVER_IMPRESSIONS","AD_SERVER_REVENUE","AD_SERVER_RESPONSES_SERVED"] },
   { name: "YIELD_GROUP_BUYER_TAG_NAME", description: "Yield group buyer tag / network label (the configured mediation tag for the partner).",
     incompatible_with: ["AD_REQUESTS","UNFILLED_IMPRESSIONS","AD_SERVER_IMPRESSIONS","AD_SERVER_REVENUE","AD_SERVER_RESPONSES_SERVED"] },
-  { name: "KEY_VALUES_NAME", description: "Custom-targeting key=value pair from the ad request (e.g. '<key>=<value>'). WARNING: a single impression can match multiple KV pairs, so rows are NOT mutually exclusive — summing impressions/revenue across rows OVERSTATES the true total. Use for ranking 'which KVs are most active', not for share-of-total math. For clean aggregation, use CUSTOM_DIMENSION_<N>_VALUE with custom_dimension_key_ids.",
-    incompatible_with: ["AD_REQUESTS","UNFILLED_IMPRESSIONS","AD_EXCHANGE_IMPRESSIONS","AD_EXCHANGE_REVENUE","AD_EXCHANGE_AVERAGE_ECPM","AD_EXCHANGE_MATCH_RATE","AD_EXCHANGE_TOTAL_REQUESTS","AD_EXCHANGE_CTR","ADSENSE_IMPRESSIONS","ADSENSE_REVENUE","ADSENSE_AVERAGE_ECPM"] },
+  { name: "KEY_VALUES_NAME", description: "Custom-targeting key=value pair from the ad request (e.g. '<key>=<value>'). WARNING: a single impression can match multiple KV pairs, so rows are NOT mutually exclusive — summing impressions across rows OVERSTATES the true total. Use for ranking 'which KVs are most active', not for share-of-total math. For clean aggregation, use CUSTOM_DIMENSION_<N>_VALUE with custom_dimension_key_ids.",
+    incompatible_with: ["REVENUE","AD_REQUESTS","UNFILLED_IMPRESSIONS","AD_EXCHANGE_IMPRESSIONS","AD_EXCHANGE_REVENUE","AD_EXCHANGE_AVERAGE_ECPM","AD_EXCHANGE_MATCH_RATE","AD_EXCHANGE_TOTAL_REQUESTS","AD_EXCHANGE_CTR","ADSENSE_IMPRESSIONS","ADSENSE_REVENUE","ADSENSE_AVERAGE_ECPM"] },
   { name: "KEY_VALUES_ID", description: "Custom-targeting key=value ID. Companion to KEY_VALUES_NAME — same overlap caveat applies.",
-    incompatible_with: ["AD_REQUESTS","UNFILLED_IMPRESSIONS","AD_EXCHANGE_IMPRESSIONS","AD_EXCHANGE_REVENUE","AD_EXCHANGE_AVERAGE_ECPM","AD_EXCHANGE_MATCH_RATE","AD_EXCHANGE_TOTAL_REQUESTS","AD_EXCHANGE_CTR","ADSENSE_IMPRESSIONS","ADSENSE_REVENUE","ADSENSE_AVERAGE_ECPM"] },
+    incompatible_with: ["REVENUE","AD_REQUESTS","UNFILLED_IMPRESSIONS","AD_EXCHANGE_IMPRESSIONS","AD_EXCHANGE_REVENUE","AD_EXCHANGE_AVERAGE_ECPM","AD_EXCHANGE_MATCH_RATE","AD_EXCHANGE_TOTAL_REQUESTS","AD_EXCHANGE_CTR","ADSENSE_IMPRESSIONS","ADSENSE_REVENUE","ADSENSE_AVERAGE_ECPM"] },
+  { name: "PRESENTED_SECURE_SIGNAL_NAME", incompatible_with: ["REVENUE"] },
+  { name: "PRESENTED_SECURE_SIGNAL_ID", incompatible_with: ["REVENUE"] },
+  { name: "APP_VERSION", incompatible_with: ["AD_REQUESTS"] },
+  { name: "VIDEO_SDK_VERSION_NAME", incompatible_with: ["AD_REQUESTS"] },
+  { name: "VIDEO_SDK_VERSION", incompatible_with: ["AD_REQUESTS"] },
   { name: "CUSTOM_DIMENSION_0_VALUE", description: "Publisher-configured custom dimension at slot 0. REQUIRES passing custom_dimension_key_ids[0]=<key_id> on run_report — find key IDs via lookup(entity_type=\"custom_targeting_key\"). Each request emits exactly one value per slot, so rows aggregate cleanly to network total. Slot meaning is per-network — different publishers configure different keys." },
   { name: "CUSTOM_DIMENSION_1_VALUE", description: "Publisher-configured custom dimension at slot 1. REQUIRES custom_dimension_key_ids[1]. Aggregates cleanly (one value per request)." },
   { name: "CUSTOM_DIMENSION_2_VALUE", description: "Publisher-configured custom dimension at slot 2. REQUIRES custom_dimension_key_ids[2]. Aggregates cleanly." },
@@ -91,13 +112,14 @@ export const CURATED_DIMENSIONS: Override[] = [
 export const CURATED_METRICS: Override[] = [
   { name: "IMPRESSIONS", description: "Total served impressions (all channels)." },
   { name: "CLICKS", description: "Total clicks (all channels)." },
-  { name: "REVENUE", description: "Total revenue (publisher currency)." },
+  { name: "REVENUE", description: "Total revenue (publisher currency).",
+    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","PRESENTED_SECURE_SIGNAL_NAME","PRESENTED_SECURE_SIGNAL_ID"] },
   { name: "CPM_REVENUE", description: "CPM revenue." },
   { name: "AVERAGE_ECPM", description: "Total average eCPM — revenue per thousand impressions averaged across ad server, AdSense, and Ad Exchange. Best default for a blended 'eCPM' number. For channel-specific eCPM use AD_SERVER_AVERAGE_ECPM, AD_EXCHANGE_AVERAGE_ECPM, or ADSENSE_AVERAGE_ECPM." },
   { name: "CPC_REVENUE", description: "CPC revenue." },
   { name: "CTR", description: "Clicks ÷ impressions." },
   { name: "AD_REQUESTS", description: "Total ad requests received.",
-    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","BUYER_NETWORK_NAME","BUYER_NETWORK_ID","BIDDER_NAME","BIDDER_ENCRYPTED_ID","DEAL_NAME","DEAL_ID","DEAL_BUYER_NAME","DEAL_BUYER_ID","EXCHANGE_BIDDING_DEAL_TYPE_NAME","YIELD_GROUP_NAME","YIELD_GROUP_ID","YIELD_GROUP_BUYER_NAME","YIELD_GROUP_BUYER_TAG_NAME","CREATIVE_ID","CREATIVE_NAME","CREATIVE_TYPE","RENDERED_CREATIVE_SIZE","LINE_ITEM_ID","LINE_ITEM_NAME","LINE_ITEM_TYPE"] },
+    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","BUYER_NETWORK_NAME","BUYER_NETWORK_ID","BIDDER_NAME","BIDDER_ENCRYPTED_ID","DEAL_NAME","DEAL_ID","DEAL_BUYER_NAME","DEAL_BUYER_ID","EXCHANGE_BIDDING_DEAL_TYPE_NAME","YIELD_GROUP_NAME","YIELD_GROUP_ID","YIELD_GROUP_BUYER_NAME","YIELD_GROUP_BUYER_TAG_NAME","CREATIVE_ID","CREATIVE_NAME","CREATIVE_TYPE","RENDERED_CREATIVE_SIZE","LINE_ITEM_ID","LINE_ITEM_NAME","LINE_ITEM_TYPE","APP_VERSION","VIDEO_SDK_VERSION_NAME","VIDEO_SDK_VERSION"] },
   { name: "UNFILLED_IMPRESSIONS", description: "Requests without a fill.",
     incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","BUYER_NETWORK_NAME","BUYER_NETWORK_ID","BIDDER_NAME","BIDDER_ENCRYPTED_ID","DEAL_NAME","DEAL_ID","DEAL_BUYER_NAME","DEAL_BUYER_ID","EXCHANGE_BIDDING_DEAL_TYPE_NAME","YIELD_GROUP_NAME","YIELD_GROUP_ID","YIELD_GROUP_BUYER_NAME","YIELD_GROUP_BUYER_TAG_NAME","CREATIVE_ID","CREATIVE_NAME","RENDERED_CREATIVE_SIZE","LINE_ITEM_ID","LINE_ITEM_NAME"] },
   { name: "FILL_RATE", description: "Filled ÷ requests." },
@@ -124,11 +146,11 @@ export const CURATED_METRICS: Override[] = [
   { name: "AD_SERVER_AVERAGE_ECPM", description: "Average eCPM for ad-server impressions only (excludes AdX/AdSense backfill). Pair with AD_SERVER_IMPRESSIONS for clean direct-channel eCPM." },
   { name: "AD_SERVER_RESPONSES_SERVED", description: "Ad-server responses served — analogous to fills/matched requests, ad-server-only (excludes AdX/AdSense)." },
   { name: "AD_EXCHANGE_IMPRESSIONS", description: "Ad Exchange (AdX / Open Bidding) impressions — programmatic-only fills, excludes direct/AdSense.",
-    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","LINE_ITEM_ID","LINE_ITEM_NAME","LINE_ITEM_TYPE"] },
+    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","LINE_ITEM_ID","LINE_ITEM_NAME"] },
   { name: "AD_EXCHANGE_REVENUE", description: "Ad Exchange revenue — programmatic-only.",
-    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","LINE_ITEM_ID","LINE_ITEM_NAME","LINE_ITEM_TYPE"] },
+    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","LINE_ITEM_ID","LINE_ITEM_NAME"] },
   { name: "AD_EXCHANGE_AVERAGE_ECPM", description: "Average eCPM on Ad Exchange impressions. Use with BUYER_NETWORK_NAME or BIDDER_NAME to compare DSP yield.",
-    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","LINE_ITEM_ID","LINE_ITEM_NAME","LINE_ITEM_TYPE"] },
+    incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","LINE_ITEM_ID","LINE_ITEM_NAME"] },
   { name: "AD_EXCHANGE_MATCH_RATE", description: "AdX match rate: matched requests ÷ total AdX requests. Below ~50% suggests floor pricing too high or weak demand.",
     incompatible_with: ["KEY_VALUES_NAME","KEY_VALUES_ID","LINE_ITEM_ID","LINE_ITEM_NAME","CREATIVE_ID","CREATIVE_NAME","ADVERTISER_ID","ADVERTISER_NAME","ORDER_ID","ORDER_NAME"] },
   { name: "AD_EXCHANGE_TOTAL_REQUESTS", description: "Total AdX requests (matched + unmatched). Pair with AD_EXCHANGE_MATCH_RATE for funnel analysis.",

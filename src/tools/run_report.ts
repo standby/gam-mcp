@@ -10,7 +10,7 @@ import {
 import { executeReport } from '../report-exec.js';
 import { READS_GAM, type ToolDefinition } from '../report-tool-builder.js';
 import type { ReportQuery } from '../gam-client.js';
-import { makeKvResolver, maybeRewriteKvFilter } from '../kv-rewrite.js';
+import { nameUnverifiedPairs, refuseIncompatible, unverifiedWarnings } from '../refuse-incompatible.js';
 import { dateRangeInput, filterInput } from '../tool-input.js';
 
 const inputSchema = z.object({
@@ -40,7 +40,7 @@ const inputSchema = z.object({
 export const runReportTool: ToolDefinition<typeof inputSchema> = {
   name: 'run_report',
   description:
-    'Run an arbitrary GAM report. Pick dimensions and metrics from describe_schema. Date range accepts absolute {start,end} or {relative: enum}. Returns the first page of rows with provenance; when more rows exist, pass next_cursor to fetch_report_page. Asking only for reach metrics (UNIQUE_VISITORS, REACH_IMPRESSIONS, AVERAGE_IMPRESSIONS_PER_UNIQUE_VISITOR) switches GAM to its REACH report type automatically; those cannot be mixed with historical metrics in one call.',
+    'Run an arbitrary GAM report. Pick dimensions and metrics from describe_schema. Date range accepts absolute {start,end} or {relative: enum}. Returns the first page of rows with provenance; when more rows exist, pass next_cursor to fetch_report_page. Asking only for reach metrics (UNIQUE_VISITORS, REACH_IMPRESSIONS, AVERAGE_IMPRESSIONS_PER_UNIQUE_VISITOR) switches GAM to its REACH report type automatically; those cannot be mixed with historical metrics in one call. A pair of fields GAM has been measured to reject, or the ID twin of one (not measured itself), counting filter fields, is refused with INVALID_INPUT before any report is defined; filters are never rewritten. Other pairs listed in describe_schema incompatible_with are unverified: they are sent as asked, with a warning.',
   input: inputSchema,
   annotations: READS_GAM,
   async handler(input, ctx) {
@@ -80,7 +80,7 @@ export const runReportTool: ToolDefinition<typeof inputSchema> = {
     });
     if ('error' in dateRange) return dateRange;
 
-    let query: ReportQuery = {
+    const query: ReportQuery = {
       dimensions,
       metrics: input.metrics,
       filters,
@@ -99,31 +99,14 @@ export const runReportTool: ToolDefinition<typeof inputSchema> = {
       );
     }
 
-    // Auto-rewrite KEY_VALUES_NAME='channel_id=479' + AD_REQUESTS (and other
-    // request-time metrics) → CUSTOM_DIMENSION slot, since GAM rejects the
-    // raw combo. Hidden from the caller's tool call — they get the data and
-    // a warning explaining what happened.
-    const rewrite = await maybeRewriteKvFilter(query, makeKvResolver(ctx.client));
-    if (rewrite.rewritten) {
-      query = rewrite.query;
-      warnings.push(rewrite.warning);
-      ctx.logger.info('report.kv_rewrite', {
-        tool: 'run_report',
-        warning: rewrite.warning,
-      });
-    } else if ('failure' in rewrite) {
-      return rewrite.failure;
-    } else if ('error' in rewrite && rewrite.error) {
-      return gamError('INVALID_INPUT', {
-        reason: rewrite.error,
-        hint: 'Discover the key via lookup(entity_type="custom_targeting_key", match="exact") and pass it via custom_dimension_key_ids + CUSTOM_DIMENSION_<N>_VALUE.',
-      });
-    }
+    const refusal = await refuseIncompatible(query, ctx.client);
+    if (refusal) return refusal;
+    warnings.push(...unverifiedWarnings(query));
 
     const summary =
       `Report: dims=[${query.dimensions.join(',')}] metrics=[${query.metrics.join(',')}] ` +
       `${dateRange.start}..${dateRange.end}`;
 
-    return executeReport(ctx, { tool: 'run_report', query, dateRange, summary, warnings });
+    return nameUnverifiedPairs(query, await executeReport(ctx, { tool: 'run_report', query, dateRange, summary, warnings }));
   },
 };

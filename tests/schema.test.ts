@@ -10,6 +10,7 @@ import {
   canonicalizeQuery,
   resolveReportType,
 } from '../src/schema.js';
+import { MEASURED_REJECTIONS } from '../src/schema-overrides.js';
 import { GENERATED_DIMENSIONS, GENERATED_METRICS } from '../src/schema-generated.js';
 import { CURATED_DIMENSIONS, CURATED_METRICS } from '../src/schema-overrides.js';
 
@@ -259,5 +260,50 @@ describe('schema generation integrity', () => {
     expect(typeof r).toBe('object');
     expect((r as { error: string }).error).toContain('UNIQUE_VISITORS');
     expect((r as { error: string }).error).toContain('SELL_THROUGH_SELL_THROUGH_RATE');
+  });
+});
+
+describe('measured incompatibilities', () => {
+  const REJECTED: [string, string][] = [
+    ['KEY_VALUES_NAME', 'REVENUE'], ['KEY_VALUES_ID', 'REVENUE'],
+    ['KEY_VALUES_NAME', 'AD_REQUESTS'], ['KEY_VALUES_ID', 'AD_REQUESTS'],
+    ['PRESENTED_SECURE_SIGNAL_NAME', 'REVENUE'], ['PRESENTED_SECURE_SIGNAL_ID', 'REVENUE'],
+    ['APP_VERSION', 'AD_REQUESTS'],
+    ['VIDEO_SDK_VERSION_NAME', 'AD_REQUESTS'], ['VIDEO_SDK_VERSION', 'AD_REQUESTS'],
+  ];
+
+  it('are exactly the pairs GAM was measured to reject, and their ID twins', () => {
+    expect(MEASURED_REJECTIONS).toEqual(REJECTED);
+  });
+
+  it.each(REJECTED)('%s and %s are on the matrix in both directions', (dimension, metric) => {
+    expect(incompatibleWith(dimension)).toContain(metric);
+    expect(incompatibleWith(metric)).toContain(dimension);
+  });
+
+  it.each([
+    ['DELIVERED_SECURE_SIGNAL_NAME', 'IMPRESSIONS'],
+    ['APP_VERSION', 'AD_EXCHANGE_TOTAL_REQUESTS'],
+    ['VAST_VERSION_NAME', 'AD_REQUESTS'],
+  ])('%s with %s is measured as accepted and not flagged', (dimension, metric) => {
+    expect(findIncompatibilities({ dimensions: [dimension], metrics: [metric] })).toEqual([]);
+  });
+
+  it.each(['AD_EXCHANGE_REVENUE', 'AD_EXCHANGE_IMPRESSIONS', 'AD_EXCHANGE_AVERAGE_ECPM'])(
+    'LINE_ITEM_TYPE with %s is measured as accepted, so it is off the matrix both ways', (metric) => {
+      expect(incompatibleWith(metric)).not.toContain('LINE_ITEM_TYPE');
+      expect(incompatibleWith('LINE_ITEM_TYPE')).not.toContain(metric);
+    },
+  );
+
+  it('counts filter fields, on one side or both', () => {
+    expect(findIncompatibilities({ dimensions: ['DATE'], metrics: ['REVENUE'], filters: [{ field: 'KEY_VALUES_NAME' }] }))
+      .toEqual([{ a: 'REVENUE', b: 'KEY_VALUES_NAME' }]);
+    expect(findIncompatibilities({
+      dimensions: ['DATE'], metrics: ['IMPRESSIONS'], filters: [{ field: 'LINE_ITEM_ID' }, { field: 'DATE' }],
+    })).toEqual([]);
+    expect(findIncompatibilities({
+      dimensions: ['DATE'], metrics: ['IMPRESSIONS'], filters: [{ field: 'AD_REQUESTS' }, { field: 'APP_VERSION' }],
+    })).toEqual([{ a: 'AD_REQUESTS', b: 'APP_VERSION' }]);
   });
 });

@@ -42,7 +42,7 @@ export type ReportRequest = {
   // why it must not reach the report definition.
   topN?: number;
   // True when `summary` already names the query's filters in the tool's own
-  // language (e.g. kv_report's `kv=channel_id=479`, which carries the
+  // language (e.g. kv_report's `kv=<key>=<value>`, which carries the
   // human-readable key name a generic filter clause cannot: the slot→key
   // mapping is per-query, not part of the filter's wire dimension name —
   // see filterText() below). Set this to stop pageEnvelope adding a second,
@@ -58,6 +58,9 @@ export type ReportRows = {
   rows: Record<string, Cell>[];
   input: InputReport;
   warnings: string[];
+  // False when GAM served fewer rows than it announced (also in `warnings`):
+  // a row that is absent may then exist.
+  complete: boolean;
 };
 
 export function resolvePageRows(raw: string | undefined, logger: Logger): number | { error: string } {
@@ -248,6 +251,13 @@ function obtainResult(
   };
 }
 
+// An exception that reached a tool's or the server's catch-all. Only a refusal
+// by GAM is told apart there.
+export function caughtError(e: unknown): GamErrorEnvelope {
+  if (e instanceof GamHttpError && e.status === 400) return toGamError(e);
+  return gamError('INTERNAL_ERROR', { reason: e instanceof Error ? e.message : String(e) });
+}
+
 export function toGamError(e: unknown, extra: Record<string, unknown> = {}): GamErrorEnvelope {
   if (e instanceof ResultUnavailableError) return gamError('REPORT_RESULT_EXPIRED', { result: e.result, ...extra });
   if (e instanceof CredentialError) return gamError('AUTH_FAILED', { reason: e.message, ...extra });
@@ -255,7 +265,8 @@ export function toGamError(e: unknown, extra: Record<string, unknown> = {}): Gam
   if (e instanceof GamHttpError && (e.status === 401 || e.status === 403)) {
     return gamError('AUTH_FAILED', { call: e.call, status: e.status, gam_status: e.gamStatus ?? null, ...extra });
   }
-  return gamError('INTERNAL_ERROR', { reason: e instanceof Error ? e.message : String(e), ...extra });
+  const code = e instanceof GamHttpError && e.status === 400 ? 'REQUEST_REJECTED' : 'INTERNAL_ERROR';
+  return gamError(code, { reason: e instanceof Error ? e.message : String(e), ...extra });
 }
 
 // What a result's first page says about the whole result. GAM sends these on
@@ -343,10 +354,9 @@ const unique = (items: string[]): string[] => [...new Set(items)];
 
 // Caveats a stored definition implies are rebuilt on every page
 // (definitionWarnings). Those that came from the request, such as a renamed
-// dimension or a rewritten key-value filter, exist only on the first page, so
-// later pages point back to it.
+// dimension, exist only on the first page, so later pages point back to it.
 const CAVEATS_ON_FIRST_PAGE =
-  "Some caveats, such as renamed dimensions or rewritten key-value filters, are listed only on this report's first page; read them with these rows.";
+  "Some caveats, such as renamed dimensions, are listed only on this report's first page; read them with these rows.";
 
 type PageArgs = {
   ctx: ToolContext;
@@ -663,6 +673,7 @@ export async function executeReportRows(
       columns: table.columns,
       rows: table.rows,
       warnings,
+      complete: reportedTotal === undefined || count >= reportedTotal,
       input: {
         report: first.report,
         result: first.result,

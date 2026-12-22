@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { gamError, type GamErrorEnvelope } from '../errors.js';
 import { previousPeriod, previousYear, resolveDateRange, type ResolvedRange } from '../dates.js';
 import { canonicalizeQuery, validateCombo } from '../schema.js';
-import { executeReportRows, derivedEnvelope } from '../report-exec.js';
+import { executeReportRows, derivedEnvelope, caughtError } from '../report-exec.js';
 import { derived } from '../derived.js';
+import { nameUnverifiedPairs, refuseIncompatible, unverifiedWarnings } from '../refuse-incompatible.js';
 import { cellText, type Cell } from '../values.js';
 import { READS_GAM, type ToolDefinition, type ToolContext } from '../report-tool-builder.js';
 import type { ReportQuery } from '../gam-client.js';
@@ -65,6 +66,8 @@ export const comparePeriodsTool: ToolDefinition<typeof inputSchema> = {
     if (comboError) {
       return gamError('INVALID_INPUT', { reason: comboError, hint: 'Call describe_schema for valid names.' });
     }
+    const refusal = await refuseIncompatible({ dimensions, metrics: input.metrics, filters }, ctx.client);
+    if (refusal) return refusal;
 
     const dates = { timezone: ctx.timezone, now: ctx.now, rule: 'historical' as const };
     const baseRange = resolveDateRange(input.base_range, { ...dates, field: 'base_range' });
@@ -81,8 +84,8 @@ export const comparePeriodsTool: ToolDefinition<typeof inputSchema> = {
         executeReportRows(ctx, query, baseRange, 'compare_periods'),
         executeReportRows(ctx, query, prevRange, 'compare_periods'),
       ]);
-      if ('error' in base) return base;
-      if ('error' in prev) return prev;
+      if ('error' in base) return nameUnverifiedPairs(query, base);
+      if ('error' in prev) return nameUnverifiedPairs(query, prev);
       const joined = joinAndCompare(base.rows, prev.rows, dimensions, input.metrics);
       if ('error' in joined) return joined;
       const sorted = sortByPrimaryMetric(joined.rows, input.metrics[0]);
@@ -96,11 +99,11 @@ export const comparePeriodsTool: ToolDefinition<typeof inputSchema> = {
         inputs: [base.input, prev.input],
         rows: top,
         total_row_count: joined.rows.length,
-        warnings: [...canonical.warnings, ...base.warnings, ...prev.warnings],
+        warnings: [...canonical.warnings, ...unverifiedWarnings(query), ...base.warnings, ...prev.warnings],
         null_input_rows: joined.nullInputRows,
       });
     } catch (e) {
-      return gamError('INTERNAL_ERROR', { reason: e instanceof Error ? e.message : String(e) });
+      return caughtError(e);
     }
   },
 };

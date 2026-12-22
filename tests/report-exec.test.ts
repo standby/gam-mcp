@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   derivedEnvelope, executeReport, executeReportRows, fetchReportPage, pollUntilDone, resolvePageRows,
-  REMEMBERED_RESULTS_MAX,
+  REMEMBERED_RESULTS_MAX, toGamError,
 } from '../src/report-exec.js';
 import { decodeCursor, encodeCursor, type Cursor } from '../src/cursor.js';
 import { REACH_COVERAGE_WARNING, REACH_NON_ADDITIVE_WARNING } from '../src/report-warnings.js';
@@ -19,7 +19,7 @@ const RANGE = { start: '2026-09-01', end: '2026-09-02' };
 const query = { dimensions: ['AD_UNIT_ID'], metrics: ['IMPRESSIONS'] };
 const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ AD_UNIT_ID: i + 1, IMPRESSIONS: (i + 1) * 10 }));
 const LATER_PAGE_NOTICE =
-  "Some caveats, such as renamed dimensions or rewritten key-value filters, are listed only on this report's first page; read them with these rows.";
+  "Some caveats, such as renamed dimensions, are listed only on this report's first page; read them with these rows.";
 
 function ok(r: unknown): ResultEnvelope {
   if (r && typeof r === 'object' && 'error' in r) throw new Error(JSON.stringify(r));
@@ -247,7 +247,7 @@ describe('executeReportRows and derivedEnvelope', () => {
     const ctx = makeCtx({ reports: [{ query, rows: rows(25_000) }] });
     const r = await executeReportRows(ctx, query, RANGE);
     if ('error' in r) throw new Error(JSON.stringify(r));
-    expect(r.rows).toHaveLength(25_000);
+    expect(r).toMatchObject({ rows: { length: 25_000 }, complete: true });
     expect(r.input).toEqual({
       report: `networks/${NETWORK}/reports/1`, result: `networks/${NETWORK}/reports/1/results/1`,
       run_time: '2026-01-01T00:00:00Z', date_range: RANGE,
@@ -274,6 +274,7 @@ describe('executeReportRows and derivedEnvelope', () => {
     const r = await executeReportRows(ctx, query, RANGE);
     if ('error' in r) throw new Error(JSON.stringify(r));
     expect(r.rows).toHaveLength(3);
+    expect(r.complete).toBe(false);
     expect(r.warnings).toContain(
       `GAM reported 5 rows for ${r.input.result} but served 3; results below were computed from 3 rows.`,
     );
@@ -449,7 +450,7 @@ describe('GAM errors through the REST client', () => {
     const first = ok(await executeReport(ctx, { tool: 'test', query, dateRange: RANGE, summary: 'S' }));
     const cursor = decodeCursor(first.next_cursor!, NETWORK) as Cursor;
     const r = await fetchReportPage(ctx, encodeCursor({ ...cursor, page_token: 'garbage' }));
-    expect(r).toMatchObject({ error: { code: 'INTERNAL_ERROR' } });
+    expect(r).toMatchObject({ error: { code: 'REQUEST_REJECTED' } });
     expect((r as GamErrorEnvelope).error.message).toContain('fetchRows 400 INVALID_ARGUMENT');
   });
 
@@ -494,5 +495,22 @@ describe('credential', () => {
     expect(await executeReport(ctx, { tool: 'test', query, dateRange: RANGE, summary: 'S' })).toMatchObject({
       error: { code: 'AUTH_FAILED', details: { reason: 'the adc credential could not produce an access token (Error)' } },
     });
+  });
+});
+
+describe('a request GAM refuses for good', () => {
+  it('a 400 is REQUEST_REJECTED with GAM\'s reason, and says not to retry it unchanged', async () => {
+    const gam = createFakeGam();
+    gam.inject('POST', /:run$/, { status: 400, body: { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'bad pair for person@example.com' } } });
+    const client = createRestGamClient({ networkCode: NETWORK, fetchImpl: gam.fetch });
+    const r = await executeReport(makeCtx({}, { client }), { tool: 'test', query, dateRange: RANGE, summary: 'S' }) as GamErrorEnvelope;
+    expect(r.error.code).toBe('REQUEST_REJECTED');
+    expect(r.error.message).toMatch(/^GAM refused the request: runReport 400 INVALID_ARGUMENT: .*bad pair for \[redacted email\]/);
+    expect(r.error.hint).toContain('Do not retry it unchanged');
+    expect(r.error.details).not.toHaveProperty('hint');
+  });
+
+  it('a 500 stays INTERNAL_ERROR', () => {
+    expect(toGamError(new GamHttpError('runReport', 500, 'INTERNAL', '')).error.code).toBe('INTERNAL_ERROR');
   });
 });

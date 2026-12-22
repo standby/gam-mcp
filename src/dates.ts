@@ -23,10 +23,11 @@ export type DateRangeInput = { start: string; end: string } | { relative: Relati
 export type ResolvedRange = { start: string; end: string };
 
 // The checks a range gets beyond start ≤ end (spec §3.2). A historical
-// report must end by yesterday. A forecast must start today or later and be
+// report must end by yesterday. A log of past events may end today, because
+// an event that happened is complete. A forecast must start today or later and be
 // given as dates, because a past window returns nothing and an empty
 // forecast must not read as zero.
-export type RangeRule = 'historical' | 'forecast';
+export type RangeRule = 'historical' | 'log' | 'forecast';
 
 export function rangeRuleFor(reportType: string | undefined): RangeRule {
   return reportType === 'FUTURE_SELL_THROUGH' ? 'forecast' : 'historical';
@@ -70,6 +71,8 @@ export function resolveDateRange(
     if (range.end > yesterday) {
       return invalid(`end ${range.end} is after yesterday (${yesterday}) in ${opts.timezone}`);
     }
+  } else if (opts.rule === 'log') {
+    if (range.end > today) return invalid(`end ${range.end} is after today (${today}) in ${opts.timezone}`);
   } else if (range.start < today) {
     return invalid(`start ${range.start} is before today (${today}) in ${opts.timezone}; a forecast covers today and later`);
   }
@@ -146,7 +149,8 @@ function lastOf(days: number, yesterday: string): ResolvedRange {
   return { start: addDays(yesterday, -(days - 1)), end: yesterday };
 }
 
-function todayIn(timezone: string, now: Date = new Date()): string {
+// The calendar date of an instant in a time zone.
+export function todayIn(timezone: string, now: Date = new Date()): string {
   // en-CA formats as YYYY-MM-DD; Intl is Node's only zoned-date path.
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone,
@@ -180,7 +184,7 @@ function shiftYear(date: string, toMonthEnd: boolean): string {
   return ymd(y - 1, m, toMonthEnd ? last : Math.min(d, last));
 }
 
-function addDays(date: string, days: number): string {
+export function addDays(date: string, days: number): string {
   const [y, m, d] = parts(date);
   const t = new Date(Date.UTC(y, m - 1, d));
   t.setUTCDate(t.getUTCDate() + days);

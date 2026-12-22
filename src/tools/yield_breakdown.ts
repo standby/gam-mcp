@@ -44,7 +44,9 @@ export const yieldBreakdownTool = buildReportTool({
     "group_by adds a secondary slice (day | ad_unit | country | device) when you need to see *where* a partner wins. " +
     "High passbacks with low fill flags a partner that's called but rarely delivers. " +
     "Note: yield-group metrics are programmatic — they don't combine with ad-server-only or request-level metrics. " +
-    "For the open-auction AdX side use bidder_breakdown; for the combined AdX + Open Bidding number use the AD_EXCHANGE_PLUS_YIELD_GROUP_* metrics via run_report.",
+    "For the open-auction AdX side use bidder_breakdown; for the combined AdX + Open Bidding number use the AD_EXCHANGE_PLUS_YIELD_GROUP_* metrics via run_report. " +
+    "Revenue here is YIELD_GROUP_ESTIMATED_REVENUE: the net revenue of yield groups, estimated from their CPM and impressions. " +
+    "It can overlap AD_EXCHANGE_REVENUE, so do not add the two (see programmatic_revenue_bridge).",
   input: inputSchema,
   buildQuery: (input): ReportQuery => {
     const primary = PRIMARY[input.by];

@@ -196,3 +196,17 @@ describe('describe_line_item', () => {
     if ('error' in none) expect((none.error as { code: string }).code).toBe('ENTITY_NOT_FOUND');
   });
 });
+
+describe('describe_line_item description', () => {
+  it('names every family of resource path it resolves', () => {
+    for (const family of [
+      'ad units', 'placements', 'custom targeting', 'geo targets', 'device categories', 'manufacturers', 'capabilities',
+      'mobile devices and submodels', 'browsers', 'browser languages', 'operating systems', 'mobile carriers',
+      'bandwidth groups', 'bidders', 'ad categories', 'advertisers and brands',
+    ]) {
+      expect(describeLineItemTool.description, family).toContain(family);
+    }
+    // No targeting field holds a company.
+    expect(describeLineItemTool.description).not.toContain('companies');
+  });
+});

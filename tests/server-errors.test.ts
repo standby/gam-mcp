@@ -152,3 +152,15 @@ describe('every error reaches the client flagged', () => {
     });
   });
 });
+
+describe('a GAM answer a handler lets through', () => {
+  it.each([[400, 'REQUEST_REJECTED'], [500, 'INTERNAL_ERROR'], [403, 'INTERNAL_ERROR']])('%d is %s', async (status, code) => {
+    const tool: ToolDefinition<z.ZodTypeAny> = {
+      ...throws,
+      handler: async () => { throw new GamHttpError('listEntities', status, undefined, 'detail'); },
+    };
+    const client = await connectClient(buildMcpServer(makeCtx(), { mode: 'stdio', tools: [tool] }));
+    const r = await client.callTool({ name: 'throws', arguments: {} });
+    expect(JSON.parse((r.content as { text: string }[])[0].text).error.code).toBe(code);
+  });
+});

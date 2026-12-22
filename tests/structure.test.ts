@@ -57,7 +57,12 @@ describe('structure', () => {
       for (const m of ['PUT', 'PATCH', 'DELETE']) expect(OTHER_WRITE.test(`method: ${q}${m}${q}`)).toBe(true);
     }
     expect(OTHER_WRITE.test("method: 'GET'")).toBe(false);
-    expect(sources.filter((s) => OTHER_WRITE.test(s.text)).map((s) => s.file)).toEqual([]);
+    // One use is not a method: GAM's ChangeEvent operation types, which
+    // list_change_events filters by. Only that exact list is set aside.
+    const operationTypes = "z.enum(['CREATE', 'UPDATE', 'DELETE'])";
+    const scanned = sources.map((s) =>
+      (s.file === 'tools/list_change_events.ts' ? { ...s, text: s.text.replace(operationTypes, '') } : s));
+    expect(scanned.filter((s) => OTHER_WRITE.test(s.text)).map((s) => s.file)).toEqual([]);
   });
 
   it('H7: a fake GAM records every write other than create and run', async () => {

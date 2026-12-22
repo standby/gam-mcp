@@ -8,11 +8,11 @@ export type EntityType =
   | 'advertiser' | 'order' | 'line_item' | 'ad_unit' | 'placement' | 'company'
   | 'custom_targeting_key';
 
-// `name` is the canonical short identifier (e.g. `adTagName` "channel_id" on a
+// `name` is the canonical short identifier (e.g. `adTagName` on a
 // custom_targeting_key, or the displayName on an order/advertiser where GAM
 // has only one user-visible label). `displayName` is the longer descriptive
 // label when GAM exposes one separately — for custom_targeting_key this is
-// the human-readable "Channel ID" while `name` is the API code emitted in
+// the human-readable label while `name` is the API code emitted in
 // KEY_VALUES_NAME report rows.
 export type Entity = {
   id: number;
@@ -23,7 +23,7 @@ export type Entity = {
 
 // Filter mode for listEntities `query`. 'substring' uses the AIP-160
 // has-operator (`displayName:"foo"`); 'exact' uses equality on the canonical
-// `name` field for custom_targeting_key (GAM accepts `name = "channel_id"`)
+// `name` field for custom_targeting_key (GAM accepts `name = "<key>"`)
 // or on `displayName` for entities that only expose displayName.
 export type ListEntitiesMatch = 'substring' | 'exact';
 
@@ -78,7 +78,8 @@ export class ResultUnavailableError extends Error {
 
 // A non-2xx answer from GAM. `call` names the client method; `gamStatus` is
 // GAM's canonical status (PERMISSION_DENIED, INVALID_ARGUMENT, ...) when the
-// body carries one; `detail` is the start of the body.
+// body carries one; `detail` is GAM's error reasons, when the body gives any,
+// and then the body, with email addresses redacted and cut short.
 export class GamHttpError extends Error {
   constructor(
     readonly call: string,
@@ -86,9 +87,15 @@ export class GamHttpError extends Error {
     readonly gamStatus: string | undefined,
     readonly detail: string,
   ) {
-    super(`${call} ${status}${gamStatus ? ` ${gamStatus}` : ''}: ${detail}`);
+    super(`${call} ${status}${gamStatus ? ` ${gamStatus}` : ''}${detail ? `: ${detail}` : ''}`);
     this.name = 'GamHttpError';
   }
+}
+
+// The same failure without GAM's body text, which can quote what the resource
+// holds: only the call and the statuses remain. Other errors pass through.
+export function withoutBody(e: unknown): unknown {
+  return e instanceof GamHttpError ? new GamHttpError(e.call, e.status, e.gamStatus, '') : e;
 }
 
 // networks.get answered without a field every report needs.
@@ -174,7 +181,8 @@ export type MockState = {
   // Raw resources keyed by the path getResource() is called with.
   resources?: Record<string, Record<string, unknown>>;
   // Raw resources listResources() serves, keyed by collection. The mock
-  // understands only `status = X` and `displayName:"q"` joined by AND, and
+  // understands only `field = WORD`, `displayName = "q"`, `displayName:"q"`
+  // and `changeTime >= / < "..."` joined by AND, and
   // records every filter it was sent in `listFilters`.
   collections?: Record<string, Record<string, unknown>[]>;
   listFilters?: (string | undefined)[];
@@ -252,8 +260,15 @@ export function createMockGamClient(state: MockState = {}): GAMClient {
       const all = state.collections?.[collection] ?? [];
       const clauses = filter ? filter.split(' AND ') : [];
       const items = all.filter((r) => clauses.every((c) => {
-        const eq = /^status = (\w+)$/.exec(c);
-        if (eq) return r.status === eq[1];
+        const eq = /^(\w+) = (-?\w+)$/.exec(c);
+        if (eq) return String(r[eq[1]]) === eq[2];
+        const time = /^changeTime (>=|<) "(.+)"$/.exec(c);
+        if (time) {
+          const after = Date.parse(String(r.changeTime)) >= Date.parse(time[2]);
+          return time[1] === '>=' ? after : !after;
+        }
+        const named = /^displayName = (".*")$/.exec(c);
+        if (named) return r.displayName === JSON.parse(named[1]);
         const has = /^displayName:(".*")$/.exec(c);
         if (has) return String(r.displayName ?? '').toLowerCase().includes((JSON.parse(has[1]) as string).toLowerCase());
         throw new Error(`mock: unsupported filter clause ${c}`);

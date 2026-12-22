@@ -72,26 +72,70 @@ function sleepWithJitter(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, jittered));
 }
 
-// The error for a non-2xx answer, with GAM's canonical status when the body has one.
-async function httpError(call: string, res: Response): Promise<GamHttpError> {
+// Anything shaped like an email address, also with its @ percent-encoded (any
+// number of times), JSON-escaped (once or more) or written as an HTML entity.
+// It errs towards taking too much. The part before the @ is bounded so that a
+// long unbroken body is not scanned quadratically.
+const EMAIL = /[^\s"<>()\[\]{},;:\/\\@]{1,254}(?:@|%(?:25)*40|\\+u0040|&#0*64;|&#x0*40;|&commat;)[^\s"'<>()\[\]{},;:\/\\@?&=]+/gi;
+
+// Far more than any error keeps, and little enough to scan at once.
+const MAX_SCANNED = 4_000;
+
+// The start of `text`, ending where no address can be cut in two: after a
+// character that is part of none, however it is encoded. A longer run without
+// one is dropped whole.
+function scannable(text: string): string {
+  if (text.length <= MAX_SCANNED) return text;
+  return /^[\s\S]*[\s"<>(),{}\[\]]/.exec(text.slice(0, MAX_SCANNED))?.[0] ?? '';
+}
+
+// GAM's own text, fit to put in an error or a log. A JSON-escaped "+" or "'"
+// is written out first: its backslash would otherwise end the match and leave
+// the start of the address.
+const redactEmails = (text: string): string =>
+  scannable(text)
+    .replace(/\\+u00(2b|27)/gi, (_, hex: string) => (hex === '27' ? "'" : '+'))
+    .replace(EMAIL, '[redacted email]');
+
+// What a google.rpc error says went wrong: ErrorInfo's reason and BadRequest's
+// field descriptions. They sit late in the body, past where it is cut.
+function errorReasons(details: unknown): string {
+  if (!Array.isArray(details)) return '';
+  type Detail = { reason?: unknown; fieldViolations?: ({ description?: unknown } | null)[] } | null;
+  return (details as Detail[])
+    .flatMap((d) => [d?.reason, ...(Array.isArray(d?.fieldViolations) ? d.fieldViolations.map((v) => v?.description) : [])])
+    .filter((part) => typeof part === 'string')
+    .join('; ');
+}
+
+// The error for a non-2xx answer, with GAM's canonical status when the body has
+// one. With `result`, an answer saying that result is gone is told apart here,
+// on the whole body: the cut detail may not reach the result's name.
+async function httpError(call: string, res: Response, result?: string): Promise<GamHttpError | ResultUnavailableError> {
   const text = await res.text();
   let gamStatus: string | undefined;
+  let lead = '';
   try {
-    const status = (JSON.parse(text) as { error?: { status?: unknown } } | null)?.error?.status;
-    if (typeof status === 'string') gamStatus = status;
+    const error = (JSON.parse(text) as { error?: { status?: unknown; details?: unknown } } | null)?.error;
+    if (typeof error?.status === 'string') gamStatus = error.status;
+    lead = errorReasons(error?.details);
   } catch {
     // Not JSON: the text itself is the detail.
   }
-  return new GamHttpError(call, res.status, gamStatus, text.slice(0, 500));
+  if (result !== undefined && namesResult(gamStatus, text, result)) {
+    return new ResultUnavailableError(result, res.status);
+  }
+  // Redacted before the cut, which could otherwise leave part of an address.
+  return new GamHttpError(call, res.status, gamStatus, redactEmails(lead ? `${lead} ${text}` : text).slice(0, 500));
 }
 
 // GAM reports a result it no longer serves as NOT_FOUND or FAILED_PRECONDITION
 // naming that result (spec §1.3). The status alone could be about something else.
-function namesResult(err: GamHttpError, result: string): boolean {
-  if (err.gamStatus !== 'NOT_FOUND' && err.gamStatus !== 'FAILED_PRECONDITION') return false;
-  if (err.detail.includes(result)) return true;
+function namesResult(gamStatus: string | undefined, text: string, result: string): boolean {
+  if (gamStatus !== 'NOT_FOUND' && gamStatus !== 'FAILED_PRECONDITION') return false;
+  if (text.includes(result)) return true;
   const id = result.slice(result.lastIndexOf('/') + 1);
-  return /^\d+$/.test(id) && new RegExp(`results/${id}(?!\\d)`).test(err.detail);
+  return /^\d+$/.test(id) && new RegExp(`results/${id}(?!\\d)`).test(text);
 }
 
 type RawReport = { name: string; displayName?: string; reportDefinition?: Partial<ReportDefinition> };
@@ -113,6 +157,21 @@ export function createRestGamClient(opts: {
 }): GAMClient {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const networkPath = `${BASE}/networks/${opts.networkCode}`;
+
+  // GAM leaves a literal %network_code% in some resource names it returns
+  // (bidders in pricing-rule selectors), which then match no path we resolve.
+  const readJson = async (res: Response): Promise<Record<string, unknown>> => {
+    const body = await res.text();
+    try {
+      return JSON.parse(body, (_key, v: unknown) => typeof v === 'string'
+        ? v.replace(/^networks\/%network_code%\//, `networks/${opts.networkCode}/`)
+        : v) as Record<string, unknown>;
+    } catch {
+      // The parser's message quotes the body, which can hold partner
+      // credentials or an email address.
+      throw new Error('GAM answered with a body that is not valid JSON');
+    }
+  };
 
   return {
     async listEntities({ entity_type, query, ids, limit, match }) {
@@ -237,7 +296,7 @@ export function createRestGamClient(opts: {
       const res = await fetchImpl(url);
       if (res.status === 404) return null;
       if (!res.ok) throw await httpError('getResource', res);
-      return await res.json() as Record<string, unknown>;
+      return readJson(res);
     },
 
     async listResources(collection: string, q: { filter?: string; limit: number; pageToken?: string }) {
@@ -250,14 +309,16 @@ export function createRestGamClient(opts: {
       // all of it fits under `limit`, so nothing is trimmed and the last token
       // continues right after the last item returned. ponytail: a short page
       // from GAM can end the walk below `limit`; the token still continues it.
-      const pageSize = Math.min(limit, 200);
+      // Pages of 1,000, GAM's maximum, only above that limit: up to it, one page
+      // cut short by GAM would leave fewer items than pages of 200 do.
+      const pageSize = limit > 1000 ? 1000 : Math.min(limit, 200);
       do {
         const params = new URLSearchParams({ pageSize: String(pageSize) });
         if (filter) params.set('filter', filter);
         if (pageToken) params.set('pageToken', pageToken);
         const res = await fetchImpl(`${networkPath}/${collection}?${params}`);
         if (!res.ok) throw await httpError(`listResources(${collection})`, res);
-        const body = await res.json() as Record<string, unknown>;
+        const body = await readJson(res);
         items.push(...((body[collection] as Record<string, unknown>[] | undefined) ?? []));
         if (body.totalSize !== undefined) totalSize = Number(body.totalSize);
         pageToken = (body.nextPageToken as string | undefined) || undefined;
@@ -287,7 +348,7 @@ export function createRestGamClient(opts: {
         response?: { reportResult?: string };
       };
       if (!op.done) return { state: 'running' };
-      if (op.error) return { state: 'failed', reason: op.error.message };
+      if (op.error) return { state: 'failed', reason: redactEmails(op.error.message) };
       const resultPath = op.response?.reportResult;
       if (!resultPath) return { state: 'failed', reason: 'response missing reportResult' };
       return { state: 'done', result: resultPath };
@@ -323,10 +384,7 @@ export function createRestGamClient(opts: {
       if (page.pageToken) params.set('pageToken', page.pageToken);
       const res = await fetchImpl(`${BASE}/${result}:fetchRows?${params}`);
       if (res.status === 404) throw new ResultUnavailableError(result, 404);
-      if (!res.ok) {
-        const err = await httpError('fetchRows', res);
-        throw namesResult(err, result) ? new ResultUnavailableError(result, res.status) : err;
-      }
+      if (!res.ok) throw await httpError('fetchRows', res, result);
       const body = await res.json() as {
         rows?: ReportRow[];
         nextPageToken?: string;

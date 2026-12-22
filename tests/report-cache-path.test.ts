@@ -6,6 +6,8 @@ import { reachReportTool } from '../src/tools/reach_report.js';
 import { REACH_NON_ADDITIVE_WARNING } from '../src/report-warnings.js';
 import { createLogger } from '../src/log.js';
 import { counted, definitionFor, makeCtx, NETWORK, ok } from './helpers.js';
+import { createRestGamClient } from '../src/gam-client-rest.js';
+import { createFakeGam } from './fake-gam.js';
 
 const RANGE = { start: '2026-09-01', end: '2026-09-02' };
 const query = { dimensions: ['AD_UNIT_ID'], metrics: ['IMPRESSIONS'] };
@@ -158,5 +160,23 @@ describe('the report path uses the result cache (spec §2.5)', () => {
     await executeReport(ctx, request);
     await executeReport(ctx, { ...request, tool: 'second_tool' });
     expect(lines.find((e) => e.msg === 'report.cache_hit')).toMatchObject({ tool: 'second_tool', result: result(1) });
+  });
+});
+
+describe('an expired result behind a long GAM reason', () => {
+  it('is still recognised, and the cached result is run again', async () => {
+    const gam = createFakeGam();
+    gam.setRows([{ dimensionValues: [{ intValue: '1' }], metricValueGroups: [{ primaryValues: [{ intValue: '10' }] }] }]);
+    const client = createRestGamClient({ networkCode: NETWORK, fetchImpl: gam.fetch });
+    const ctx = makeCtx({}, { client, reportCache: createReportCache({ networkCode: NETWORK }) });
+    const first = ok(await executeReport(ctx, request));
+    const gone = first.provenance.result as string;
+    gam.inject('GET', /:fetchRows/, { status: 400, body: { error: {
+      code: 400, status: 'FAILED_PRECONDITION', message: `Report result ${gone} has expired.`,
+      details: [{ fieldViolations: [{ description: 'long reason '.repeat(100) }] }],
+    } } });
+    const second = ok(await executeReport(ctx, request));
+    expect(second.provenance.cache).toEqual({ hit: false });
+    expect(second.provenance.result).not.toBe(gone);
   });
 });
