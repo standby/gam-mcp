@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { gamError } from '../errors.js';
 import { canonicalizeQuery, validateCombo } from '../schema.js';
 import { runReportTool } from './run_report.js';
+import { refuseIncompatible, unverifiedWarnings } from '../refuse-incompatible.js';
 import { READS_GAM, READS_LOCAL, WRITES_LOCAL, type ToolDefinition, type ToolContext } from '../report-tool-builder.js';
 import { listEnvelope } from '../envelope.js';
 import { dateRangeInput, filterInput } from '../tool-input.js';
@@ -62,6 +63,10 @@ export const saveQueryTool: ToolDefinition<typeof saveInput> = {
     if (comboError) {
       return gamError('INVALID_INPUT', { reason: comboError, hint: 'Call describe_schema for valid names.' });
     }
+    // A template run_report would refuse could never be replayed. No client:
+    // saving stays local.
+    const refusal = await refuseIncompatible({ dimensions, metrics: input.metrics, filters });
+    if (refusal) return refusal;
     const existing = ctx.savedQueries.get(input.name);
     if (existing && !input.replace) {
       return gamError('INVALID_INPUT', {
@@ -83,7 +88,7 @@ export const saveQueryTool: ToolDefinition<typeof saveInput> = {
       [{ name: entry.name, saved_at: entry.saved_at, description: entry.description ?? '' }],
       `Saved query "${entry.name}" (${existing ? 'replaced' : 'new'}).`,
       undefined,
-      canonical.warnings,
+      [...canonical.warnings, ...unverifiedWarnings({ dimensions, metrics: input.metrics, filters })],
     );
   },
 };

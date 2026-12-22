@@ -3,16 +3,17 @@ import { gamError } from '../errors.js';
 import { resolveDateRange } from '../dates.js';
 import { validateCombo } from '../schema.js';
 import { executeReport } from '../report-exec.js';
+import { nameUnverifiedPairs, refuseIncompatible, unverifiedWarnings } from '../refuse-incompatible.js';
 import { AMBIGUOUS_KEY_HINT, ambiguousName, makeKvResolver, parseKvPair } from '../kv-rewrite.js';
 import { READS_GAM, type ToolDefinition } from '../report-tool-builder.js';
 import type { ReportQuery } from '../gam-client.js';
 import { dateRangeInput, HISTORICAL_RANGE } from '../tool-input.js';
 
 const inputSchema = z.object({
-  // KV pair to slice on, in `key=value` form (e.g. `channel_id=479`). The
+  // KV pair to slice on, in `<key>=<value>` form. The
   // key is resolved to a custom_targeting_key ID via lookup, then plugged
-  // into CUSTOM_DIMENSION_<N>_VALUE so the report is compatible with any
-  // request-time or programmatic metric.
+  // into CUSTOM_DIMENSION_<N>_VALUE, so metrics GAM rejects beside
+  // KEY_VALUES_NAME (AD_REQUESTS, REVENUE) can be asked for.
   kv: z.string().regex(/^[^=]+=[^=]+$/, 'must be in key=value form')
     .describe("The key-value pair to report on, as key=value, where key is the custom targeting key's API code."),
   date_range: dateRangeInput(HISTORICAL_RANGE),
@@ -38,7 +39,7 @@ const inputSchema = z.object({
 export const kvReportTool: ToolDefinition<typeof inputSchema> = {
   name: 'kv_report',
   description:
-    "High-level KV-narrowed report. Accepts kv='key=value' (e.g. 'channel_id=479'), date_range, and metrics; internally resolves the key via lookup, picks a CUSTOM_DIMENSION slot, and runs a report that's compatible with request-time metrics (AD_REQUESTS, AdX/AdSense, etc.) that GAM normally forbids alongside KEY_VALUES_NAME. Optionally narrows by ad_unit_id, ad_unit_name (exact displayName match), order_id, or line_item_id.",
+    "High-level KV-narrowed report. Accepts kv='<key>=<value>', date_range, and metrics; internally resolves the key via lookup and filters on CUSTOM_DIMENSION_0_VALUE, so it can ask for AD_REQUESTS and REVENUE, which GAM rejects alongside KEY_VALUES_NAME. Optionally narrows by ad_unit_id, ad_unit_name (exact displayName match), order_id, or line_item_id.",
   input: inputSchema,
   annotations: READS_GAM,
   async handler(input, ctx) {
@@ -46,7 +47,7 @@ export const kvReportTool: ToolDefinition<typeof inputSchema> = {
     if (!parsed) {
       return gamError('INVALID_INPUT', {
         reason: `kv must be in 'key=value' form; got ${JSON.stringify(input.kv)}`,
-        hint: "Example: kv='channel_id=479'",
+        hint: "Pass kv='<key>=<value>', where <key> is the custom targeting key's API code.",
       });
     }
 
@@ -111,6 +112,9 @@ export const kvReportTool: ToolDefinition<typeof inputSchema> = {
       filters,
       custom_dimension_key_ids: [keyId],
     };
+    // Its own narrowing filters can conflict with the metrics asked for.
+    const refusal = await refuseIncompatible(query, ctx.client);
+    if (refusal) return refusal;
 
     const scopeParts: string[] = [`kv=${parsed.key}=${parsed.value}`];
     if (adUnitId !== undefined) scopeParts.push(`ad_unit=${adUnitId}`);
@@ -121,15 +125,16 @@ export const kvReportTool: ToolDefinition<typeof inputSchema> = {
       `${dateRange.start}..${dateRange.end}`;
     const warnings = [
       `Resolved '${parsed.key}' to custom_targeting_key_id=${keyId}; filtering on CUSTOM_DIMENSION_0_VALUE='${parsed.value}'.`,
+      ...unverifiedWarnings(query),
     ];
 
     // The summary above already names every filter in friendlier terms than
-    // a generic clause could: `kv=channel_id=479` carries the human key name
-    // (channel_id) the CUSTOM_DIMENSION_0_VALUE filter's wire dimension name
+    // a generic clause could: `kv=<key>=<value>` carries the human key name
+    // the CUSTOM_DIMENSION_0_VALUE filter's wire dimension name
     // does not, since the slot→key mapping is per-query. describesFilters
     // stops pageEnvelope adding a second "(filtered by ...)" describing the
     // same filters again, less legibly (spec §4.7's own precedent in
     // top_line_items: one clause, not two adjacent ones).
-    return executeReport(ctx, { tool: 'kv_report', query, dateRange, summary, warnings, describesFilters: true });
+    return nameUnverifiedPairs(query, await executeReport(ctx, { tool: 'kv_report', query, dateRange, summary, warnings, describesFilters: true }));
   },
 };

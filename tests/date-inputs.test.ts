@@ -10,6 +10,8 @@ import { argsFor, toolWorld } from './tool-table.js';
 // makeCtx: Asia/Tokyo, 2026-09-17 13:00 local. Yesterday is 2026-09-16.
 const TODAY = '2026-09-17';
 const FORECAST_TOOLS = new Set(['sell_through']);
+// Lists what has already happened, today included.
+const LOG_TOOLS = new Set(['list_change_events']);
 
 // A top-level field advertised as { start, end } | { relative }.
 function isRange(p: JsonSchema): boolean {
@@ -42,9 +44,9 @@ describe('every range-taking tool checks its dates (spec §3.2, I5)', () => {
     expect(CASES.map((c) => `${c.name}.${c.field}`)).toEqual(expect.arrayContaining([
       'run_report.date_range', 'revenue_summary.date_range', 'fill_rate.date_range',
       'compare_periods.base_range', 'sell_through.date_range', 'run_saved_query.date_range',
-      'pacing_status.date_range',
+      'pacing_status.date_range', 'list_change_events.date_range',
     ]));
-    expect(CASES.length).toBe(21);
+    expect(CASES.length).toBe(23);
   });
 
   describe.each(CASES)('$name', ({ name, tool, field }) => {
@@ -55,7 +57,9 @@ describe('every range-taking tool checks its dates (spec §3.2, I5)', () => {
       ['banana', { start: 'banana', end: '2026-09-30' }],
       ['an impossible date', { start: '2026-02-30', end: '2026-03-02' }],
       ['start after end', { start: '2026-09-25', end: '2026-09-21' }],
-      [forecast ? 'a start of yesterday' : 'an end of today', forecast ? { start: '2026-09-16', end: '2026-09-30' } : { start: '2026-09-01', end: TODAY }],
+      forecast ? ['a start of yesterday', { start: '2026-09-16', end: '2026-09-30' }]
+        : LOG_TOOLS.has(name) ? ['an end of tomorrow', { start: '2026-09-01', end: '2026-09-18' }]
+          : ['an end of today', { start: '2026-09-01', end: TODAY }],
     ])('rejects %s', async (_label, range) => {
       expect(dateError(await call(tool, { ...rest, [field]: range })).field).toBe(field);
     });

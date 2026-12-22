@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import { gamError } from '../errors.js';
 import { num, ratio, pct, derived } from '../derived.js';
 import { lastDays, previousPeriod } from '../dates.js';
-import { executeReportRows, derivedEnvelope } from '../report-exec.js';
+import { executeReportRows, derivedEnvelope, caughtError } from '../report-exec.js';
 import { cellText, type Cell } from '../values.js';
 import { READS_GAM, type ToolDefinition, type ToolContext } from '../report-tool-builder.js';
 import type { ReportQuery } from '../gam-client.js';
@@ -168,7 +167,7 @@ export const diagnoseFillRateTool: ToolDefinition<typeof inputSchema> = {
         null_input_rows: nullInputRows,
       });
     } catch (e) {
-      return gamError('INTERNAL_ERROR', { reason: e instanceof Error ? e.message : String(e) });
+      return caughtError(e);
     }
   },
 };

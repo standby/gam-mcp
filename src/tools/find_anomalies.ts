@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import { gamError } from '../errors.js';
 import { num, ratio, pct, derived } from '../derived.js';
 import { lastDays, previousPeriod, type ResolvedRange } from '../dates.js';
-import { executeReportRows, derivedEnvelope } from '../report-exec.js';
+import { executeReportRows, derivedEnvelope, caughtError } from '../report-exec.js';
 import { cellText } from '../values.js';
 import { pacingRows, PACING_LIVE_VALUE_WARNING } from './pacing_status.js';
 import { READS_GAM, type ToolDefinition, type ToolContext } from '../report-tool-builder.js';
@@ -52,7 +51,7 @@ export const findAnomaliesTool: ToolDefinition<typeof inputSchema> = {
           return await viewabilityDrops(ctx, input.threshold_pct ?? 5, input.top_n);
       }
     } catch (e) {
-      return gamError('INTERNAL_ERROR', { reason: e instanceof Error ? e.message : String(e) });
+      return caughtError(e);
     }
   },
 };

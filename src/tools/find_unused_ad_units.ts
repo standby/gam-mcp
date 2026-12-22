@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import { gamError } from '../errors.js';
 import { lastDays } from '../dates.js';
-import { executeReportRows, derivedEnvelope } from '../report-exec.js';
+import { executeReportRows, derivedEnvelope, caughtError } from '../report-exec.js';
 import { cellText } from '../values.js';
 import { num } from '../derived.js';
 import { READS_GAM, type ToolDefinition, type ToolContext } from '../report-tool-builder.js';
@@ -126,7 +125,7 @@ export const findUnusedAdUnitsTool: ToolDefinition<typeof inputSchema> = {
         warnings,
       });
     } catch (e) {
-      return gamError('INTERNAL_ERROR', { reason: e instanceof Error ? e.message : String(e) });
+      return caughtError(e);
     }
   },
 };

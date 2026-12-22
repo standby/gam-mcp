@@ -153,3 +153,15 @@ export function unknownZoneWarning(
   return `GAM counted this report's days in a time zone this server cannot name: ${reason}. ` +
     `Those days may not cover the same hours as dates chosen in ${dateZone} (GAM_TIMEZONE).`;
 }
+
+// The first instant of a calendar day (YYYY-MM-DD) in a zone, as RFC 3339 UTC.
+export function startOfDay(date: string, zone: string): string {
+  const utc = Date.parse(`${date}T00:00:00Z`);
+  // Midnight under the offset in force before and after any change nearby.
+  const candidates = [utc - DAY, utc + DAY].map((near) => utc - offsetMinutes(zone, near) * MINUTE);
+  const midnights = candidates.filter((t) => t + offsetMinutes(zone, t) * MINUTE === utc);
+  // Midnight happens twice when clocks go back over it: take the first. It
+  // never happens when they skip it: the day starts at the change.
+  const start = midnights.length ? Math.min(...midnights) : Math.max(...candidates);
+  return new Date(start).toISOString().replace('.000Z', 'Z');
+}

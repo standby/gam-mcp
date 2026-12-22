@@ -124,3 +124,47 @@ describe('saved_queries tools', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('saved queries GAM cannot run', () => {
+  const body = { dimensions: ['DATE'], metrics: ['AD_REQUESTS'], filters: [{ field: 'KEY_VALUES_NAME', op: '=' as const, value: 'tier=gold' }] };
+  const store = (saved: unknown[]) => ({
+    path: '(memory)',
+    save: (name: string) => { saved.push(name); return { name, body, saved_at: 'x' }; },
+    get: (name: string) => (name === 'old' ? { name, body, saved_at: 'x' } : null),
+    list: () => [],
+    delete: () => false,
+  });
+
+  it('replay refuses before defining a report', async () => {
+    const ctx = makeCtx({ entities: { custom_targeting_key: [{ id: 11, name: 'tier' }] } }, { savedQueries: store([]) });
+    ctx.client = { ...ctx.client, defineReport: async () => { throw new Error('should not be reached'); } };
+    const r = await runSavedQueryTool.handler({ name: 'old', date_range: { relative: 'last_7_days' } }, ctx) as any;
+    expect(r.error.code).toBe('INVALID_INPUT');
+    expect(r.error.details.custom_targeting_keys).toEqual([{ key: 'tier', custom_targeting_key_id: 11 }]);
+  });
+
+  it('save_query refuses to store one, without calling GAM', async () => {
+    const saved: unknown[] = [];
+    const ctx = makeCtx({}, { savedQueries: store(saved) });
+    ctx.client = { ...ctx.client, listEntities: async () => { throw new Error('save_query is local'); } };
+    const r = await saveQueryTool.handler(saveQueryTool.input.parse({ name: 'new', ...body }), ctx) as any;
+    expect(r.error.code).toBe('INVALID_INPUT');
+    expect(r.error.message).toContain('AD_REQUESTS with KEY_VALUES_NAME');
+    expect(r.error.details).not.toHaveProperty('custom_targeting_keys');
+    expect(saved).toEqual([]);
+  });
+});
+
+describe('a saved query with an unverified pair', () => {
+  it('is stored as given, with the warning', async () => {
+    let stored: unknown;
+    const ctx = makeCtx({}, { savedQueries: {
+      path: '(memory)', get: () => null, list: () => [], delete: () => false,
+      save: (name, body) => { stored = body; return { name, body, saved_at: 'x' }; },
+    } });
+    const body = { dimensions: ['LINE_ITEM_ID'], metrics: ['AD_REQUESTS'] };
+    const r = await saveQueryTool.handler(saveQueryTool.input.parse({ name: 'older', ...body }), ctx) as any;
+    expect(stored).toEqual(body);
+    expect(r.warnings).toEqual(['GAM may refuse this: AD_REQUESTS with LINE_ITEM_ID is on an older, unverified incompatibility list.']);
+  });
+});

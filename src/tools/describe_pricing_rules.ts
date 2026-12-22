@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import {
+  exclusivityError, failedLookupWarning, fetchByIds, fetchIdsOrList, listFilter, moneyOf, pagingFields, resolutionOf,
+} from '../config-resources.js';
 import { gamError } from '../errors.js';
 import { toGamError } from '../report-exec.js';
 import { READS_GAM, type ToolDefinition, type ToolContext } from '../report-tool-builder.js';
@@ -13,10 +16,14 @@ const inputSchema = z.object({
     .describe('Text to match as part of the pricing rule display name. Not allowed together with ids.'),
   status: z.enum(STATUSES).optional()
     .describe('Return only rules with this status. Omit for every status. Not allowed together with ids.'),
-  limit: z.number().int().min(1).max(200).default(50)
-    .describe('Most rules to return when listing, 1-200.'),
+  limit: z.number().int().min(1).max(1000).default(50)
+    .describe('Most rules to return when listing, 1-1000. Above 200 only with format summary. Above 200, rules come ' +
+      'in whole pages of 200, so a call may return fewer than `limit` with a next_page_token.'),
   page_token: z.string().min(1).optional()
     .describe('next_page_token from a previous call, to list the following rules. Repeat the same query, status and limit.'),
+  format: z.enum(['full', 'compact', 'summary']).default('full')
+    .describe('How much to return per rule: full (raw GAM rule plus derived fields), compact (full without the ' +
+      'raw pricingSubrules) or summary (a few fields and targeting counts, no path resolution).'),
 }).strict();
 
 export type Subrule = {
@@ -30,18 +37,16 @@ export type Subrule = {
   selector: unknown;
 };
 
-// One rule's pricingSubrules, normalized. cpmThreshold is google.type.Money:
-// proto3 JSON omits a zero field, so inside a present threshold a missing
-// units or nanos IS zero. A missing threshold is unknown, and stays null.
+// One rule's pricingSubrules, normalized. cpmThreshold is read by moneyOf.
 export function subrulesOf(rule: Record<string, unknown>): Subrule[] {
   const raw = Array.isArray(rule.pricingSubrules) ? rule.pricingSubrules as Record<string, any>[] : [];
   return raw.map((s) => {
-    const money = s?.cpmThreshold as { currencyCode?: string; units?: string | number; nanos?: number } | undefined;
+    const money = moneyOf(s?.cpmThreshold);
     return {
       id: s?.id !== undefined ? String(s.id) : null,
       type: typeof s?.cpmThresholdType === 'string' ? s.cpmThresholdType : null,
-      cpm: money ? Number(money.units ?? 0) + (money.nanos ?? 0) / 1e9 : null,
-      currency_code: typeof money?.currencyCode === 'string' ? money.currencyCode : null,
+      cpm: money.amount,
+      currency_code: money.currencyCode,
       update_time: typeof s?.updateTime === 'string' ? s.updateTime : null,
       selector: s?.candidateSelector ?? null,
     };
@@ -53,13 +58,78 @@ export function ruleId(rule: Record<string, unknown>): string {
   return String(rule.name ?? '').split('/').pop() ?? '';
 }
 
-// The AIP-160 filter for a list call, or undefined for every rule.
-export function ruleFilter(q: { query?: string; status?: string }): string | undefined {
-  const clauses = [
-    ...(q.query !== undefined ? [`displayName:${JSON.stringify(q.query)}`] : []),
-    ...(q.status !== undefined ? [`status = ${q.status}`] : []),
-  ];
-  return clauses.length ? clauses.join(' AND ') : undefined;
+// The rules with these ids, and the ids GAM has no rule for. Any other failure
+// throws.
+export async function fetchRules(ctx: ToolContext, ids: number[]): Promise<{ rules: Record<string, unknown>[]; notFound: number[] }> {
+  const { items, notFound } = await fetchByIds(ctx, 'pricingRules', ids);
+  return { rules: items, notFound };
+}
+
+export const ruleFilter = listFilter;
+
+// Targeting list names that would not read as what they count.
+const COUNT_NAMES: Record<string, string> = {
+  categories: 'device_categories', capabilities: 'device_capabilities', range: 'date_time_ranges',
+};
+// Lists with no targeted/excluded prefix, which only ever include.
+const INCLUDE_ONLY = new Set(['requestPlatforms', 'videoPositions']);
+
+const snake = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+
+// How many entries each targeting list holds, targeted and excluded apart. A
+// family holding any other restriction (custom targeting clauses, a flag, a
+// list added to GAM later) is named in `other`, so it never reads as absent.
+function targetingSummary(targeting: unknown): Record<string, number | string[]> {
+  const counts: Record<string, number> = {};
+  const other = new Set<string>();
+  const walk = (family: string, key: string, node: unknown): void => {
+    if (Array.isArray(node)) {
+      if (!node.length) return;
+      const list = /^(targeted|excluded)([A-Z]\w*)$/.exec(key);
+      let count: string;
+      if (list) {
+        const name = snake(list[2]);
+        count = `${COUNT_NAMES[name] ?? name}_${list[1]}`;
+      } else if (INCLUDE_ONLY.has(key)) {
+        count = `${snake(key)}_targeted`;
+      } else {
+        other.add(family);
+        return;
+      }
+      counts[count] = (counts[count] ?? 0) + node.length;
+    } else if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) walk(family, k, v);
+    } else if ((node || (family === 'requestFormatTargeting' && node === false)) && key !== 'daypartingTimeZone') {
+      // A false request format flag excludes that format; other false flags
+      // restrict nothing. A time zone restricts nothing without day parts, and
+      // those are counted.
+      other.add(family);
+    }
+  };
+  for (const [family, node] of Object.entries(targeting ?? {})) walk(family, family, node);
+  return { ...counts, ...(other.size ? { other: [...other] } : {}) };
+}
+
+// One rule in the summary format.
+function summarizeRule(rule: Record<string, unknown>) {
+  const subrules = subrulesOf(rule);
+  const thresholds = subrules.filter((s) => (s.type === 'FLOOR' || s.type === 'TARGET') && s.cpm !== null);
+  const currencies = new Set(thresholds.map((s) => s.currency_code));
+  // Amounts in different currencies have no smallest one.
+  const comparable = currencies.size === 1;
+  const updates = subrules.flatMap((s) => (s.update_time ? [s.update_time] : []));
+  return {
+    id: ruleId(rule),
+    displayName: rule.displayName ?? null,
+    status: rule.status ?? null,
+    subrule_count: subrules.length,
+    lowest_threshold: comparable ? Math.min(...thresholds.map((s) => s.cpm!)) : null,
+    currency_code: comparable ? thresholds[0].currency_code : null,
+    last_update_time: updates.length
+      ? updates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a))
+      : null,
+    targeting_summary: targetingSummary(rule.targeting),
+  };
 }
 
 export const describePricingRulesTool: ToolDefinition<typeof inputSchema> = {
@@ -74,46 +144,36 @@ export const describePricingRulesTool: ToolDefinition<typeof inputSchema> = {
     'format, sizes, duration, skippability, demand channels and bidders) }. Each subrule applies its threshold to ' +
     'the auction candidates its selector picks. `custom_targeting` flattens targeting.customTargeting like ' +
     'describe_line_item, and `resolved_paths` maps every resource path in the targeting and selectors (ad units, ' +
-    'placements, custom targeting keys/values, bidders, ad categories, exchange advertisers and brands) to its ' +
-    'display name. Thresholds are not converted between currencies. Use pricing_rule_performance to compare these ' +
-    'thresholds with delivery. Read-only: never creates, edits, activates or deactivates a rule.',
+    'placements, custom targeting keys/values, bidders, ad categories, exchange advertisers and brands, geo ' +
+    'targets, device categories, manufacturers and capabilities, mobile devices and submodels, browsers and browser ' +
+    'languages, operating systems and versions, mobile carriers, bandwidth groups) to its display name. Thresholds are not converted between currencies. Use pricing_rule_performance to compare these ' +
+    'thresholds with delivery. `format` selects the size of each rule: full (default) is all of the above; compact ' +
+    'is full without the raw pricingSubrules; summary is only { id, displayName, status, subrule_count, ' +
+    'lowest_threshold (smallest FLOOR or TARGET cpm; null when there is none or they use several currencies), ' +
+    'currency_code, last_update_time (latest subrule update), targeting_summary (entry counts per targeting list, ' +
+    'targeted and excluded apart, e.g. geos_excluded; targeting families with restrictions that are not counted ' +
+    'are named in other) }, with no resolved_paths or resolution. Use summary to list many rules: only it allows ' +
+    'limit above 200. Read-only: never creates, edits, activates or deactivates a rule.',
   input: inputSchema,
   annotations: READS_GAM,
   async handler(input, ctx: ToolContext) {
-    if (input.ids && (input.query !== undefined || input.status !== undefined || input.page_token !== undefined)) {
+    const invalid = exclusivityError(input);
+    if (invalid) return invalid;
+    const summary = input.format === 'summary';
+    if (input.limit > 200 && !summary) {
       return gamError('INVALID_INPUT', {
-        reason: 'ids cannot be combined with query, status or page_token',
-        hint: 'Pass ids alone to describe specific rules, or query/status alone to list.',
+        reason: "limit above 200 is allowed only with format: 'summary'",
+        hint: "Pass format: 'summary', or a limit of at most 200 and page with page_token.",
       });
     }
 
-    let rules: Record<string, unknown>[];
-    let notFound: number[] = [];
-    let totalSize: number | undefined;
-    let nextPageToken: string | undefined;
+    let listed: Awaited<ReturnType<typeof fetchIdsOrList>>;
     try {
-      if (input.ids) {
-        // RESOLVE_BATCH-sized waves, like resolvePaths: 50 GETs at once get throttled.
-        const fetched: { id: number; raw: Record<string, unknown> | null }[] = [];
-        for (let i = 0; i < input.ids.length; i += 20) {
-          fetched.push(...await Promise.all(input.ids.slice(i, i + 20)
-            .map(async (id) => ({ id, raw: await ctx.client.getResource(`pricingRules/${id}`) }))));
-        }
-        rules = fetched.flatMap((f) => (f.raw ? [f.raw] : []));
-        notFound = fetched.filter((f) => f.raw === null).map((f) => f.id);
-      } else {
-        const listed = await ctx.client.listResources('pricingRules', {
-          filter: ruleFilter(input),
-          limit: input.limit,
-          pageToken: input.page_token,
-        });
-        rules = listed.items;
-        totalSize = listed.totalSize;
-        nextPageToken = listed.nextPageToken;
-      }
+      listed = await fetchIdsOrList(ctx, 'pricingRules', input);
     } catch (e) {
       return toGamError(e);
     }
+    const { items: rules, notFound, totalSize, nextPageToken } = listed;
     if (rules.length === 0) {
       return gamError('ENTITY_NOT_FOUND', {
         entity_type: 'pricing_rule',
@@ -122,28 +182,28 @@ export const describePricingRulesTool: ToolDefinition<typeof inputSchema> = {
     }
 
     const paths = new Set<string>();
-    for (const r of rules) {
+    // summary shows no labels, so it looks none up.
+    for (const r of summary ? [] : rules) {
       collectPaths(r.targeting, paths);
       collectPaths(r.pricingSubrules, paths);
     }
     const unique = [...paths];
     const { resolved, failed } = await resolvePaths(ctx, unique, 'describe_pricing_rules.resolve_failed');
 
-    const pricing_rules = rules.map((r) => ({
-      ...r,
-      id: ruleId(r),
-      subrules: subrulesOf(r),
-      custom_targeting: flattenCustomTargeting(r.targeting, resolved),
-    }));
+    const pricing_rules = rules.map((r) => {
+      if (summary) return summarizeRule(r);
+      const { pricingSubrules, ...rest } = r;
+      return {
+        ...(input.format === 'compact' ? rest : r),
+        id: ruleId(r),
+        subrules: subrulesOf(r),
+        custom_targeting: flattenCustomTargeting(r.targeting, resolved),
+      };
+    });
 
     const warnings: string[] = [];
-    if (failed) {
-      warnings.push(
-        `${failed} resource path(s) could not be fetched (rate limit or permission), so their labels fall back to ` +
-        'the raw resource path. Those labels are unknown, not absent — re-run for complete output.',
-      );
-    }
-    const foreign = new Set(pricing_rules.flatMap((r) => r.subrules.map((s) => s.currency_code))
+    if (failed) warnings.push(failedLookupWarning(failed));
+    const foreign = new Set(rules.flatMap((r) => subrulesOf(r).map((s) => s.currency_code))
       .filter((c): c is string => c !== null && c !== ctx.currencyCode));
     if (foreign.size) {
       warnings.push(
@@ -158,22 +218,15 @@ export const describePricingRulesTool: ToolDefinition<typeof inputSchema> = {
         (totalSize !== undefined ? ` of ${totalSize} matching` : '') +
         (nextPageToken ? '; more remain, pass next_page_token to continue' : '') +
         (notFound.length ? `, ${notFound.length} not found` : '') +
-        `; ${resolved.size} of ${unique.length} resource path(s) resolved` +
+        (summary ? '' : `; ${resolved.size} of ${unique.length} resource path(s) resolved`) +
         (failed ? `, ${failed} failed to fetch` : '') + '.',
       ...(warnings.length ? { warnings } : {}),
       pricing_rules,
-      resolved_paths: Object.fromEntries(resolved),
-      resolution: {
-        referenced: unique.length,
-        resolved: resolved.size,
-        missing: unique.length - resolved.size - failed,
-        failed,
-      },
-      ...(input.ids ? {} : {
-        ...(totalSize !== undefined && { total_size: totalSize }),
-        truncated: nextPageToken !== undefined,
-        next_page_token: nextPageToken ?? null,
+      ...(summary ? {} : {
+        resolved_paths: Object.fromEntries(resolved),
+        resolution: resolutionOf(unique.length, resolved.size, failed),
       }),
+      ...pagingFields(input.ids, totalSize, nextPageToken),
       ...(notFound.length ? { not_found: notFound } : {}),
     };
   },

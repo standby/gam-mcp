@@ -4,6 +4,7 @@ export type GamErrorCode =
   | 'AUTH_FAILED'
   | 'QUOTA_EXCEEDED'
   | 'REPORT_FAILED'
+  | 'REQUEST_REJECTED'
   | 'REPORT_TIMEOUT'
   | 'ENTITY_NOT_FOUND'
   | 'AMBIGUOUS_NAME'
@@ -27,8 +28,8 @@ type Renderer = (details: Record<string, unknown>) => { message: string; hint: s
 const CATALOG: Record<GamErrorCode, Renderer> = {
   INVALID_DATE_RANGE: (d) => ({
     message: `Invalid date range: ${d.reason ?? 'unknown reason'}.`,
-    hint: 'Use real YYYY-MM-DD dates with start ≤ end. A historical report must end by yesterday, and a forecast ' +
-      '(sell_through) must start today or later; both are judged in the date time zone (GAM_TIMEZONE).',
+    hint: 'Use real YYYY-MM-DD dates with start ≤ end. A historical report must end by yesterday, change history ' +
+      '(list_change_events) by today, and a forecast (sell_through) must start today or later; both are judged in the date time zone (GAM_TIMEZONE).',
   }),
   INVALID_INPUT: (d) => ({
     message: `Invalid input: ${d.reason ?? 'see details'}.`,
@@ -48,6 +49,14 @@ const CATALOG: Record<GamErrorCode, Renderer> = {
     message: `Report job failed: ${d.reason ?? 'unknown'}.`,
     hint: 'Verify dimension/metric combinations are supported (call describe_schema) and filters reference real entities.',
   }),
+  // GAM answered 400. Not every such call is built from the caller's arguments,
+  // so the hint blames them only where the reason names one.
+  REQUEST_REJECTED: (d) => ({
+    message: `GAM refused the request: ${d.reason ?? 'no reason given'}.`,
+    hint: 'Do not retry it unchanged: GAM would refuse it again. If the reason names something you passed ' +
+      '(a field, filter, ID or page token), change that. If it names nothing you passed, changing your ' +
+      'arguments will not help; report the reason.',
+  }),
   REPORT_TIMEOUT: (d) => ({
     message: `Report did not finish within ${d.timeout_ms ?? 300000}ms${d.operation ? ` (operation ${d.operation})` : ''}.`,
     hint: 'GAM is still running it: making the same call again waits for that operation instead of starting another report. ' +
@@ -55,7 +64,7 @@ const CATALOG: Record<GamErrorCode, Renderer> = {
   }),
   ENTITY_NOT_FOUND: (d) => ({
     message: `No ${d.entity_type} matched ${JSON.stringify(d.query)}.`,
-    hint: `Try lookup with entity_type: '${d.entity_type}' to see candidate matches.`,
+    hint: String(d.hint ?? `Try lookup with entity_type: '${d.entity_type}' to see candidate matches.`),
   }),
   AMBIGUOUS_NAME: (d) => ({
     message: `Multiple ${d.entity_type}s matched ${JSON.stringify(d.query)}.`,

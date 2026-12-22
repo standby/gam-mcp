@@ -24,7 +24,9 @@ const inputSchema = z.object({
 export const revenueSummaryTool = buildReportTool({
   name: 'revenue_summary',
   description:
-    'Total revenue and impressions for a date range, optionally grouped by day/week/month/advertiser/order/line_item/ad_unit/country/device_category/line_item_type.',
+    'Total revenue and impressions for a date range, optionally grouped by day/week/month/advertiser/order/line_item/ad_unit/country/device_category/line_item_type. ' +
+    'revenue is the REVENUE metric: total CPM, CPC and CPD revenue served by the ad server, AdSense, Ad Exchange and ' +
+    'third-party mediation networks, not Ad Exchange revenue alone (see programmatic_revenue_bridge).',
   input: inputSchema,
   buildQuery: (input) => ({
     dimensions: input.group_by ? [...GROUP_BY[input.group_by]] : [],

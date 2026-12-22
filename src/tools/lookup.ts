@@ -20,8 +20,8 @@ const inputSchema = z.object({
     .describe('Most entities to return, 1-1000; GAM is paged through automatically.'),
   // 'substring' (default): AIP-160 has-operator on displayName.
   // 'exact': equality on the canonical name attribute. Required for resolving
-  // a custom_targeting_key by its API code (the `channel_id` in
-  // KEY_VALUES_NAME rows) — GAM accepts `name = "channel_id"` but rejects
+  // a custom_targeting_key by its API code (the key in
+  // KEY_VALUES_NAME rows) — GAM accepts `name = "<key>"` but rejects
   // substring CONTAINS-style filters on that attribute. For other entity
   // types it does exact equality on displayName.
   match: z.enum(['substring', 'exact']).default('substring')
@@ -34,7 +34,7 @@ const inputSchema = z.object({
 export const lookupTool: ToolDefinition<typeof inputSchema> = {
   name: 'lookup',
   description:
-    'Resolve names ↔ IDs for GAM entities (advertiser, order, line_item, ad_unit, placement, company, custom_targeting_key). With query: substring match on name by default; pass match="exact" for equality (e.g. find a custom_targeting_key whose API code is exactly "channel_id"). With ids: exact lookup. With neither: list up to `limit` entries (default 50, max 1000 — pagination is automatic across GAM\'s 200-per-page responses). For custom_targeting_key, rows include both `name` (API code emitted in KEY_VALUES_NAME) and `displayName` (human-readable label). Use this to discover the key IDs needed for run_report\'s custom_dimension_key_ids parameter.',
+    'Resolve names ↔ IDs for GAM entities (advertiser, order, line_item, ad_unit, placement, company, custom_targeting_key). With query: substring match on name by default; pass match="exact" for equality (e.g. find a custom_targeting_key by its API code). With ids: exact lookup. With neither: list up to `limit` entries (default 50, max 1000 — pagination is automatic across GAM\'s 200-per-page responses). For custom_targeting_key, rows include both `name` (API code emitted in KEY_VALUES_NAME) and `displayName` (human-readable label). Use this to discover the key IDs needed for run_report\'s custom_dimension_key_ids parameter.',
   input: inputSchema,
   annotations: READS_GAM,
   async handler(input, ctx: ToolContext) {
