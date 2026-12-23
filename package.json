@@ -1,6 +1,6 @@
 {
   "name": "gam-mcp",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "license": "MIT",
   "description": "Read-only MCP server for Google Ad Manager analytics. Installable via npx.",
   "keywords": [

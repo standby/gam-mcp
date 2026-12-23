@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/standby/gam-mcp/compare/v0.7.0...v0.8.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* run_report no longer rewrites KEY_VALUES_NAME filters to a custom dimension. run_report, run_saved_query, save_query, compare_periods and kv_report return INVALID_INPUT, before any report is defined, for REVENUE with KEY_VALUES_* or PRESENTED_SECURE_SIGNAL_*, and for AD_REQUESTS with KEY_VALUES_*, APP_VERSION or VIDEO_SDK_VERSION*, also when the field is only filtered on. Use CUSTOM_DIMENSION_<N>_VALUE with custom_dimension_key_ids. A saved query that relied on the rewrite for one of these no longer runs. Other pairs known from older observations are sent unchanged with a warning, and GAM may refuse them. A request GAM answers with HTTP 400 is now REQUEST_REJECTED, not INTERNAL_ERROR. pricing_rule_performance no longer flags ecpm_near_floor for a rule whose threshold was updated on or after the first day of the date range; a warning names those rules.
+
+### Added
+
+* add compact and summary formats to describe_pricing_rules ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+* add describe_yield_groups and list_change_events ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+* add pricing rule, yield group and change-history analysis tools ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+* add pricing_rule_change_impact to compare a rule before and after a change ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+* add pricing_rule_overlaps to find shadowed and conflicting pricing rules ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+* add programmatic_revenue_bridge to line up the AdX revenue definitions ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+* break pricing_rule_performance down by subrule, size and ad unit ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+
+
+### Fixed
+
+* check configured thresholds before diagnose_floor_pricing blames a floor ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+* do not guess from incomplete GAM answers in the pricing rule tools ([d20c5af](https://github.com/standby/gam-mcp/commit/d20c5af0cdd3bc2e06197cfbd7e53df569affb81))
+* keep GAM's reason for a refusal, and redact email addresses in GAM errors ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+* resolve bidder, geo, device, browser, OS and carrier paths to names ([b6344a1](https://github.com/standby/gam-mcp/commit/b6344a1b65f264dcd8d17b180658276e1e9e30ab))
+
 ## [0.7.0](https://github.com/standby/gam-mcp/compare/v0.6.2...v0.7.0) (2026-12-15)
 
 
